@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using VResQ.Core;
+using VResQ.Video;
 
 namespace VResQ.SwarmCommandCenter.Networking
 {
@@ -57,6 +59,11 @@ namespace VResQ.SwarmCommandCenter.Networking
         public VResqSwarmApiClient apiClient;
         public OperatorModeManager operatorModeManager;
 
+        [Header("Unified Dependent Clients (Task 3 — Single Endpoint Authority)")]
+        public VResqClient legacyTeleopClient;
+        public VResqCameraReceiver legacyCameraReceiver;
+        public VResqLevel5Adapter level5Adapter;
+
         [Header("Retry & Backoff Policy")]
         public int maxRetries = 8;
         public float baseBackoffSeconds = 1.0f;
@@ -86,6 +93,7 @@ namespace VResQ.SwarmCommandCenter.Networking
 
         public event Action<ConnectionState, ConnectionState> OnStateChanged;
         public event Action<string> OnControlLeaseInvalidated;
+        public event Action<string, int, string> OnEndpointChanged;
 
         private void Awake()
         {
@@ -185,15 +193,39 @@ namespace VResQ.SwarmCommandCenter.Networking
             activeEndpointUrl = uri.GetLeftPart(UriPartial.Authority);
             currentMode = isRemoteVpn ? ConnectionMode.REMOTE_VPN : ConnectionMode.MANUAL_ENDPOINT;
 
-            if (apiClient != null)
-            {
-                apiClient.coordinatorHost = uri.Host;
-                apiClient.coordinatorPort = uri.IsDefaultPort ? (uri.Scheme == "https" ? 443 : 8000) : uri.Port;
-            }
+            int resolvedPort = uri.IsDefaultPort ? (uri.Scheme == "https" ? 443 : 8000) : uri.Port;
+            PropagateEndpointToAllClients(uri.Host, resolvedPort, activeEndpointUrl);
 
             SetState(ConnectionState.AUTHENTICATING);
             error = "";
             return true;
+        }
+
+        /// <summary>
+        /// Task 3: Atomically updates every dependent Unity client (API, Teleop, Camera, Level5Adapter)
+        /// from this unified ConnectionManager so no subsystem retains a stale hardcoded IP.
+        /// </summary>
+        public void PropagateEndpointToAllClients(string host, int port, string baseUrl)
+        {
+            if (apiClient != null)
+            {
+                apiClient.coordinatorHost = host;
+                apiClient.coordinatorPort = port;
+            }
+            if (legacyTeleopClient != null)
+            {
+                legacyTeleopClient.robotIp = host;
+                legacyTeleopClient.port = port;
+            }
+            if (legacyCameraReceiver != null)
+            {
+                legacyCameraReceiver.streamUrl = baseUrl + "/api/v1/observation/stream";
+            }
+            if (level5Adapter != null)
+            {
+                level5Adapter.baseUrl = baseUrl;
+            }
+            OnEndpointChanged?.Invoke(host, port, baseUrl);
         }
 
         public void RecordTelemetrySample(float rttMs, float packetLossPct, bool protocolCompatible)

@@ -486,7 +486,7 @@ public class HUDBuilderEditor : EditorWindow
             new Vector2(10f, 0f), new Vector2(275f, 52f), 14, Color.white, TextAlignmentOptions.Left, true);
 
         string[] btnCodes = { "BTN_SURVEY", "BTN_RTH", "BTN_RADAR_SWEEP", "BTN_SCAN", "BTN_BEACON", "BTN_CENTER", "BTN_EXT_CAM", "BTN_VIEW", "BTN_CONFIG", "BTN_ESTOP" };
-        string[] btnTitles = { "AUTO-SURVEY", "RETURN HOME", "RADAR SWEEP", "SCAN [A]", "BEACON [X]", "CENTER [R3]", "🌐 รอบนอก/กล้อง [Y]", "360°/220° [RB]", "⚙ CONFIG", "🚨 E-STOP [B]" };
+        string[] btnTitles = { "AUTO-SURVEY", "RETURN HOME", "RADAR SWEEP", "SCAN [A]", "BEACON [X]", "CENTER [R3]", "[CAM] EXT/INT [Y]", "360/220 [RB]", "[CFG] CONFIG", "[!] E-STOP [B]" };
         float startX = -435f;
         float spacingX = 138f;
 
@@ -512,7 +512,7 @@ public class HUDBuilderEditor : EditorWindow
         modalRt.localPosition = new Vector3(0f, 20f, -25f);
         CreateBorder(modal.transform, new Vector2(940f, 640f), cCyan, 2.5f);
 
-        CreateTMP("Modal_Header", modal.transform, "⚙ V-RESQ FRAMEWORK CONTROL & JOYSTICK CENTER",
+        CreateTMP("Modal_Header", modal.transform, "[CFG] V-RESQ FRAMEWORK CONTROL & JOYSTICK CENTER",
             new Vector2(-40f, 280f), new Vector2(780f, 40f), 22, cCyan, TextAlignmentOptions.Left, true);
         CreateButton("CFG_CLOSE", modal.transform, "✖ CLOSE [START]",
             new Vector2(385f, 280f), new Vector2(140f, 40f), new Color(0.6f, 0.12f, 0.18f, 0.95f), 14);

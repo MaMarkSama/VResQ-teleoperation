@@ -19,6 +19,8 @@ namespace VResQ.SwarmCommandCenter.Networking
         public string manualCoordinatorUrl = "";
         public float pollIntervalSeconds = 1.0f;
         public bool migratedFromLegacyFixedIp = false;
+        public List<ConnectionProfile> savedProfiles = new List<ConnectionProfile>();
+        public List<string> recentFleetIds = new List<string>();
     }
 
     /// <summary>
@@ -63,6 +65,24 @@ namespace VResQ.SwarmCommandCenter.Networking
                 return true;
             }
             catch { return false; }
+        }
+
+        public void RecordRecentFleet(string fleetId)
+        {
+            if (string.IsNullOrWhiteSpace(fleetId)) return;
+            Config.recentFleetIds.Remove(fleetId);
+            Config.recentFleetIds.Insert(0, fleetId);
+            while (Config.recentFleetIds.Count > 10)
+                Config.recentFleetIds.RemoveAt(Config.recentFleetIds.Count - 1);
+            Config.activeFleetId = fleetId;
+        }
+
+        public void SaveConnectionProfile(ConnectionProfile profile)
+        {
+            if (profile == null || string.IsNullOrWhiteSpace(profile.profileId)) return;
+            Config.savedProfiles.RemoveAll(p => p.profileId == profile.profileId);
+            Config.savedProfiles.Add(profile);
+            connectionManager?.RegisterProfile(profile);
         }
 
         /// <summary>Migrates a legacy hardcoded robot IP into a non-secret ConnectionProfile without code edits.</summary>

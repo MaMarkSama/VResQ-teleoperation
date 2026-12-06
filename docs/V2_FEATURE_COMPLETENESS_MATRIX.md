@@ -1,0 +1,21 @@
+# V-ResQ Unity V2 — Independent Feature Completeness Matrix (Task 1)
+
+Every module is classified strictly by observed runtime execution and test evidence (class existence or headless compilation is never counted as end-to-end validation).
+
+| Module / Capability | Classification | Observed Evidence | Remaining Gap / Honest Boundary |
+|---|---|---|---|
+| **N1 `NetworkInterfaceManager`** | **Live Validated** | Enumerated 6 real OS interfaces (`19.07 ms`) including `Wi-Fi 172.20.10.7/28` + `vEthernet WSL 172.29.96.1/20` | Ethernet-to-Wi-Fi physical cable swap not tested (no Ethernet connected) |
+| **N2 `DynamicRobotDiscoveryService` + `VResqAutoDiscovery`** | **Live Validated (UDP/HTTP) / Blocked (mDNS on hotspot)** | Live UDP 8005 beacons discovered Node Zero (`2630 ms`) & Node One (`2638 ms`); HTTP `/28` scan found both (`476–861 ms`); DHCP IP change & dedup verified | mDNS `advertising=false (no_lan_ipv4)` on mobile hotspot |
+| **N3 `VResqConnectionManager` + Unified Endpoint Sync** | **Live Validated (Read-Only) / Mock Validated (Mutations)** | Syncs `VResqSwarmApiClient`, `VResqClient`, `VResqCameraReceiver`, `VResqLevel5Adapter`; live poll to `172.20.10.4:8000` in `278.72 ms`; lease invalidation & reconnect backoff verified | Live physical motor lease handoff deferred until chassis assembly |
+| **N4 `RemoteAccessGatewayManager`** | **Client-Side Only + Mock/Unit Validated** | Kill-switch OFF default, TLS bypass forbidden, read-only default, token wipe, secret redaction verified | **Blocked**: No WireGuard (`wg`) interface installed on host; live Internet VPN tunnel not tested |
+| **N5 `MultiFleetRegistry`** | **Client-Side Only (Fully Integrated in Unity)** | Arbitrary fleets, 100-node sync (`0.416 ms`), relay/maintenance/quarantine/cross-fleet isolation in Unity | Backend RC enforces integer `cluster_id` only; lacks server-side multi-fleet registry APIs |
+| **N6 `RobotProfileManager`** | **Fully Integrated** | Loads `robot_geometry.json` (`28x22 cm`), dimension editor validates & resets `verifiedHardwareReady=false` | Physical chassis dimensions await final 3D-print measurement |
+| **Task 2 `FirstRunSetupWizardController`** | **Fully Integrated** | 6-step flow tested end-to-end; saves non-secret `savedProfiles` & `recentFleetIds` JSON with zero tokens | Needs interactive human-operator HMD walkthrough |
+| **Task 7 `SwarmCommandCenterUI` (21 Sections + Search/Filters)** | **Fully Integrated** | All 21 V2 sections render live controller data; search, node-category filter (`Untrusted`/`Trusted`/`MissionEligible`/`Relay`/`Maint`) verified | Desktop screenshots captured; physical XR headset ergonomics untested |
+| **N10 `SwarmTopologyController`** | **Fully Integrated** | Logical coordinator/relay/robot links (`RF_UNVERIFIED`, `RSSI=N/A`), measured RTT & HTTP loss | Does not claim physical RF link quality |
+| **N11 `TacticalTableDigitalTwin`** | **Fully Integrated (Simulated) / Live Pose Pending** | `robot_geometry.json` footprints, camera FOV, planned vs. experimental paths, exclusion zones, 100-node pooling (`1.43 ms` Desktop render) | Physical verified localization pending chassis & sensors |
+| **N12 `ExplainableDecisionController`** | **Mock Validated / Live Fallback Verified** | Displays `"Decision trace unavailable from backend"` when absent; renders backend utility/costs/reassignment when present | Live Node Zero currently IDLE with 0 active tasks |
+| **N13 `MultiRobotCameraWallController`** | **Live Validated (Bandwidth Sample) / Partially Implemented (Live UI Decode)** | Live Node Zero CSI stream sampled at `3.15 Mbps` (`65.5 KB` in `166.5 ms`); adaptive bandwidth pauses previews under 12% loss | Full multi-camera live MJPEG decode in Unity Play Mode awaits 2nd physical camera |
+| **N15 `NetworkConfigAndDiagnostics`** | **Fully Integrated** | Legacy fixed-IP migration, DNS test, non-secret JSON persistence, redacted diagnostic bundle (`secretsIncluded: false`) | — |
+| **Physical VR Headset / PCVR Stereo** | **Blocked** | `headsetTested = false`, `pcvrMeasured = false` | No Meta Quest / OpenXR HMD attached |
+| **Physical Autonomy & Motor Actuation** | **Blocked (Safety Policy)** | `physical_autonomy_enabled = false`, `estop_latched = true` on live Node Zero | 3D-printed chassis assembly pending |

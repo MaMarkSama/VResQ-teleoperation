@@ -1,0 +1,9 @@
+surface,layout_or_metric,domain,frame_or_latency_ms,fps_or_rate,gc_alloc_bytes,memory_mb,notes
+Unity_SampleScene_V3.1,PILOT_LAYOUT,DESKTOP_1440x900,1.256,796.2,0,257,Rendered Camera.Render() 4-frame mean
+Unity_SampleScene_V3.1,COMMANDER_LAYOUT,DESKTOP_1440x900,1.432,698.3,0,257,Rendered Camera.Render() 4-frame mean
+Unity_SampleScene_V3.1,HYBRID_LAYOUT,DESKTOP_1440x900,1.064,939.8,0,257,Rendered Camera.Render() 4-frame mean
+Unity_SampleScene_V3.1,ENGINEERING_LAYOUT,DESKTOP_1440x900,1.377,726.2,0,257,Rendered Camera.Render() 4-frame mean
+Unity_SampleScene_V3.1,MULTI_CAMERA_LAYOUT,DESKTOP_1440x900,1.003,997,0,257,Rendered Camera.Render() 4-frame mean
+Unity_SampleScene_V3.1,RESEARCH_LAYOUT,DESKTOP_1440x900,1.243,804.5,0,257,Rendered Camera.Render() 4-frame mean
+Live_NodeZero_CSI_Camera,sustained_5s_mjpeg_stream,LIVE_HOTSPOT_LAN,36.0,19.98,0,0,100 JPEG frames / 2435.2 kbps / 10.8 KB avg / reconnect 64.1 ms
+Unity_SampleScene_V3.1,live_readonly_7endpoint_poll,LIVE_HOTSPOT_LAN,278.72,3.59,0,254,Direct RFC1918 HttpClient to 172.20.10.4:8000

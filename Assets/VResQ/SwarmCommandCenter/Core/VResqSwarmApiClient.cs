@@ -1,10 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Net.Http;
 using System.Text;
+using System.Threading;
 using Newtonsoft.Json.Linq;
 using UnityEngine;
 using UnityEngine.Networking;
+using VResQ.SwarmCommandCenter.Networking;
 
 namespace VResQ.SwarmCommandCenter
 {
@@ -386,10 +389,47 @@ namespace VResQ.SwarmCommandCenter
             StartCoroutine(PostJsonRoutine(endpoint, body ?? new JObject(), callback));
         }
 
+        private static readonly HttpClient _directLanHttp = new HttpClient(new HttpClientHandler { UseProxy = false });
+
         private IEnumerator GetJson(string endpoint, Action<bool, float, JObject> onDone)
         {
             TotalHttpRequests++;
             float t0 = Time.realtimeSinceStartup;
+
+            if (DynamicRobotDiscoveryService.IsPrivateOrLocalIpv4(coordinatorHost))
+            {
+                var cts = new CancellationTokenSource(TimeSpan.FromSeconds(Mathf.Max(0.5f, requestTimeoutSeconds)));
+                var task = _directLanHttp.GetAsync(BaseUrl + endpoint, cts.Token);
+                while (!task.IsCompleted) yield return null;
+                float rttMs = (Time.realtimeSinceStartup - t0) * 1000f;
+
+                string bodyText = null;
+                if (!task.IsFaulted && !task.IsCanceled && task.Result.IsSuccessStatusCode)
+                {
+                    var readTask = task.Result.Content.ReadAsStringAsync();
+                    while (!readTask.IsCompleted) yield return null;
+                    if (!readTask.IsFaulted && !readTask.IsCanceled)
+                        bodyText = readTask.Result;
+                }
+                cts.Dispose();
+
+                if (bodyText != null)
+                {
+                    try
+                    {
+                        LastMeasuredRttMs = rttMs;
+                        var token = JToken.Parse(bodyText);
+                        var obj = token as JObject ?? new JObject { ["items"] = token };
+                        onDone?.Invoke(true, rttMs, obj);
+                        yield break;
+                    }
+                    catch { }
+                }
+                FailedHttpRequests++;
+                onDone?.Invoke(false, rttMs, null);
+                yield break;
+            }
+
             using (var req = UnityWebRequest.Get(BaseUrl + endpoint))
             {
                 req.timeout = Mathf.CeilToInt(requestTimeoutSeconds);

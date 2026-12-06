@@ -1,0 +1,8 @@
+scene_or_surface,metric,domain,measured_ms,memory_mb,notes
+SwarmCommandCenter_V2,rendered_frame_10_nodes,DESKTOP_1440x900,0.974,236,Standalone V2 scene baseline
+SwarmCommandCenter_V2,rendered_frame_100_nodes,DESKTOP_1440x900,1.425,236,Standalone V2 scene 100 pooled nodes
+SampleScene_Unified_V3,tab_switch_avg_13_tabs,DESKTOP_MICROBENCH,0.341,258,No scene reload or client duplication
+SampleScene_Unified_V3,layout_switch_avg_6_layouts,DESKTOP_MICROBENCH,0.058,258,Pilot/Commander/Hybrid/Eng/MultiCam/Research
+SampleScene_Unified_V3,rendered_frame_pilot_layout,DESKTOP_1440x900,1.456,258,Original VR HUD + Unified Top Bar
+SampleScene_Unified_V3,rendered_frame_commander_layout,DESKTOP_1440x900,2.072,258,Original VR HUD + Unified Drawer + 10-node Tactical Table
+SampleScene_Unified_V3,live_readonly_poll_node_zero,LIVE_HOTSPOT_LAN,1115.4,258,Direct LAN HTTP 7 endpoints to 172.20.10.4:8000

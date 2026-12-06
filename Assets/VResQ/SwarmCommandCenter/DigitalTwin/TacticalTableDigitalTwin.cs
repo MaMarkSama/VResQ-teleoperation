@@ -122,6 +122,48 @@ namespace VResQ.SwarmCommandCenter
             return !string.IsNullOrEmpty(nodeUid) && _trajectories.TryGetValue(nodeUid, out var t) ? t.Count : 0;
         }
 
+        /// <summary>
+        /// V3.1 Task 3: Direct robot selection from a table-local click/XR ray hit.
+        /// Strictly updates UI selection in FleetStateStore — NEVER initiates physical robot motion.
+        /// </summary>
+        public bool SelectRobotAtTableLocal(Vector3 localPos, float pickRadiusMeters, out string selectedUid)
+        {
+            selectedUid = "";
+            float bestDist = Mathf.Max(0.03f, pickRadiusMeters);
+            foreach (var kv in _activeMarkers)
+            {
+                if (kv.Value == null) continue;
+                Vector3 mp = kv.Value.transform.localPosition;
+                float d = Vector2.Distance(new Vector2(localPos.x, localPos.z), new Vector2(mp.x, mp.z));
+                if (d <= bestDist)
+                {
+                    bestDist = d;
+                    selectedUid = kv.Key;
+                }
+            }
+            if (!string.IsNullOrEmpty(selectedUid))
+            {
+                fleetStore?.SelectPrimaryNode(selectedUid);
+                return true;
+            }
+            return false;
+        }
+
+        public string BuildSelectedRobotInspectionSummary()
+        {
+            if (fleetStore == null || string.IsNullOrEmpty(fleetStore.PrimarySelectedUid))
+                return "Map Inspector: No robot selected (click marker on Tactical Table).";
+            var n = fleetStore.GetNode(fleetStore.PrimarySelectedUid);
+            if (n == null)
+                return "Map Inspector: Selected UID not in store.";
+            return string.Format(
+                "Map Inspector -> {0} ({1}) | Kind={2} | Pose=({3:F0},{4:F0})cm [{5}, Uncert={6:F2}m] | FootprintR={7:F1}cm | TrajPts={8} | E-Stop={9}",
+                n.nodeName, n.nodeUid, n.nodeKind, n.poseCm.x, n.poseCm.y,
+                n.localizationVerified ? "VERIFIED" : n.poseProvenance,
+                n.localizationUncertaintyM, geometry.EffectiveRadiusCm,
+                GetActualTrajectoryCount(n.nodeUid), n.estopLatched ? "LATCHED" : "CLEAR");
+        }
+
         public int MaxTrajectoryPoints =>
             performanceProfile == VisualPerformanceProfile.Low ? 25 :
             performanceProfile == VisualPerformanceProfile.Medium ? 80 : 200;

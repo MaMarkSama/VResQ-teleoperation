@@ -18,7 +18,7 @@ namespace VResQ.Core
     public class VResqLevel5Adapter : MonoBehaviour
     {
         [Header("Target Node Endpoint")]
-        public string baseUrl = "http://192.168.1.138:8000";
+        public string baseUrl = ""; // Resolved dynamically via VResqConnectionManager (no hardcoded IP)
         public string operatorToken = "";
         public string cameraOwnerId = "unity-vr-hmd";
 

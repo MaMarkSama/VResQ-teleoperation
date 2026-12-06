@@ -1,0 +1,15 @@
+scenario_id,scenario,test_domain,status,measured_ms,endpoint_or_interface,authenticated_uid,notes
+1,Mobile_Hotspot_UDP_8005_Discovery_NodeZero,LIVE_HOTSPOT,PASS,2630.0,172.20.10.4:8000,vresq-node-zero-primary,Zero hardcoded IPs; UDP 8005 beacon received on Wi-Fi 172.20.10.7/28
+2,Mobile_Hotspot_UDP_8005_Discovery_NodeOne,LIVE_HOTSPOT,PASS,2637.8,172.20.10.2:8000,vresq-node-one-secondary,Second live node discovered automatically on hotspot
+3,Mobile_Hotspot_HTTP_Subnet28_Scan,LIVE_HOTSPOT,PASS,860.8,172.20.10.0/28,vresq-node-zero-primary,Found 172.20.10.2 (476.0ms) and 172.20.10.4 (860.8ms); total /28 sweep 4078.7ms
+4,Mobile_Hotspot_mDNS_Local_Resolution,LIVE_HOTSPOT,FAIL_EXPECTED,2733.5,sunday.local,vresq-node-zero-primary,Node Zero /api/network reports mdns.advertising=false (error=no_lan_ipv4) on hotspot
+5,Unity_Live_ReadOnly_Poll_NodeZero,LIVE_HOTSPOT_UNITY,PASS,278.72,http://172.20.10.4:8000,vresq-node-zero-primary,Unity VResqSwarmApiClient polled all 7 endpoints; hw=LIVE-HW cam=True physAuto=False
+6,Multiple_Active_OS_Interfaces_Detection,LIVE_HOST_OS,PASS,19.07,Wi-Fi + vEthernet WSL,n/a,Enumerated 6 OS interfaces; auto-selected Wi-Fi 172.20.10.7/28 over WSL 172.29.96.1/20
+7,Manual_URL_Fallback_And_Client_Sync,LIVE_HOTSPOT_UNITY,PASS,0.2,http://172.20.10.4:8000,vresq-node-zero-primary,Synced VResqSwarmApiClient + VResqClient + VResqCameraReceiver + VResqLevel5Adapter; lease invalidated
+8,NodeZero_CSI_Camera_Stream_Bandwidth,LIVE_HOTSPOT,PASS,166.5,http://172.20.10.4:8000/api/v1/observation/stream,vresq-node-zero-primary,65536 bytes sampled (~3147.9 kbps / 3.15 Mbps) read-only
+9,Network_Disconnect_Backoff_And_Reconnect,ISOLATED_MOCK_UNITY,PASS,231.58,http://localhost:18765,mock-node-zero,Backoff=1.50s; ReconnectCount=1; zero stale motor commands reused
+10,Robot_DHCP_IP_Address_Change,ISOLATED_MOCK_UNITY,PASS,0.1,192.168.1.138->172.20.10.4,vresq-node-zero-primary,UID and paired trust preserved; ipChangeCount=1
+11,Duplicate_Discovery_Advertisements,ISOLATED_MOCK_UNITY,PASS,0.1,172.20.10.9:8000,vresq-dup-id-node,duplicateRobotIdWarning flagged; untrusted stale records pruned
+12,Ethernet_Cable_Switch_Test,PHYSICAL_ETHERNET,BLOCKED,0,n/a,n/a,No physical Ethernet adapter connected on host during test window
+13,Different_DHCP_Router_Subnet_Swap,PHYSICAL_ROUTER,BLOCKED,0,n/a,n/a,Only mobile hotspot 172.20.10.0/28 available during test window
+14,Live_Backend_Service_Restart,LIVE_HOTSPOT,NOT_EXECUTED,0,172.20.10.4:8000,vresq-node-zero-primary,Preserved live Node Zero state without mutating/restarting board service

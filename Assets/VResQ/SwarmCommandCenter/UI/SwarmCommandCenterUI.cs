@@ -49,6 +49,52 @@ namespace VResQ.SwarmCommandCenter
         public RemoteAccessGatewayManager remoteGateway;
         public RobotProfileManager robotProfiles;
         public NetworkConfigAndDiagnostics configDiagnostics;
+        public FirstRunSetupWizardController setupWizard;
+
+        public enum NodeFilterMode
+        {
+            All = 0,
+            DiscoveredUntrusted = 1,
+            TrustedPaired = 2,
+            MissionEligible = 3,
+            RelaysOnly = 4,
+            MaintenanceOrQuarantined = 5
+        }
+
+        [Header("Swarm Management UI Search & Filters (Task 7)")]
+        public string searchQuery = "";
+        public string groupFilter = "";
+        public NodeFilterMode activeNodeFilter = NodeFilterMode.All;
+        public string LastActionableError { get; private set; } = "";
+
+        public void SetSearchQuery(string query) { searchQuery = (query ?? "").Trim(); MarkDirty(); }
+        public void SetGroupFilter(string group) { groupFilter = (group ?? "").Trim(); MarkDirty(); }
+        public void SetNodeFilter(NodeFilterMode filter) { activeNodeFilter = filter; MarkDirty(); }
+
+        public bool EditRobotProfileDimensions(string nodeUid, float lengthCm, float widthCm, float safetyMarginCm, out string status)
+        {
+            if (robotProfiles == null || string.IsNullOrWhiteSpace(nodeUid))
+            {
+                status = "Cannot edit profile: RobotProfileManager or node_uid missing.";
+                LastActionableError = status;
+                return false;
+            }
+            if (lengthCm < 10f || lengthCm > 200f || widthCm < 10f || widthCm > 200f || safetyMarginCm < 0f || safetyMarginCm > 100f)
+            {
+                status = "Invalid chassis dimensions (expected 10..200 cm, safety margin 0..100 cm).";
+                LastActionableError = status;
+                return false;
+            }
+            var rec = robotProfiles.GetOrCreate(nodeUid);
+            rec.lengthCm = lengthCm;
+            rec.widthCm = widthCm;
+            rec.safetyMarginCm = safetyMarginCm;
+            rec.verifiedHardwareReady = false; // Dimension change requires safety re-validation
+            LastActionableError = "";
+            status = "Updated profile " + nodeUid + " (" + lengthCm + "x" + widthCm + " cm); hardware readiness reset for re-validation.";
+            MarkDirty();
+            return true;
+        }
 
         [Header("UI Text Targets (Wired by SwarmCommandCenterEditor)")]
         public TMP_Text headerStatusText;
@@ -297,21 +343,70 @@ namespace VResQ.SwarmCommandCenter
                     interfaceManager.SelectedInterface?.name ?? "NONE");
             }
             if (discoveryService != null)
-                sb.AppendFormat("Discovered Devices (node_uid keyed): {0}\n", discoveryService.DeviceCount);
+            {
+                int untrusted = 0, paired = 0, revoked = 0;
+                foreach (var d in discoveryService.Devices.Values)
+                {
+                    if (d.trustState == NodeTrustState.PairedVerified) paired++;
+                    else if (d.trustState == NodeTrustState.Revoked || d.trustState == NodeTrustState.Quarantined) revoked++;
+                    else untrusted++;
+                }
+                sb.AppendFormat("Discovery Separation -> Untrusted Discovered: {0} | Trusted/Paired: {1} | Revoked/Quarantined: {2}\n",
+                    untrusted, paired, revoked);
+            }
+            if (setupWizard != null) { sb.AppendLine(); sb.Append(setupWizard.BuildWizardSummary()); }
         }
 
         private void BuildFleetManager(StringBuilder sb)
         {
-            sb.AppendLine("=== MULTI-FLEET REGISTRY ===");
+            sb.AppendLine("=== MULTI-FLEET REGISTRY (CLIENT-SIDE REGISTRY; BACKEND ENFORCES cluster_id) ===");
+            if (!string.IsNullOrEmpty(LastActionableError))
+                sb.AppendLine("ACTIONABLE ERROR: " + LastActionableError);
+            sb.AppendFormat("Filter: {0} | Search: '{1}' | Group: '{2}'\n", activeNodeFilter, searchQuery, groupFilter);
             if (fleetRegistry == null) { sb.AppendLine("MultiFleetRegistry not wired."); return; }
             sb.AppendFormat("Active Fleet: {0} | Registered Fleets: {1}\n", fleetRegistry.ActiveFleetId, fleetRegistry.Fleets.Count);
             foreach (var kv in fleetRegistry.Fleets)
             {
                 var f = kv.Value;
-                sb.AppendFormat(" - [{0}] {1} | RemoteVPN={2} | Members={3} | Maint={4} | Quarantined={5}\n",
-                    f.fleetId, f.displayName, f.isRemoteVpn, f.memberNodeUids.Count,
+                int eligible = 0;
+                foreach (var uid in f.memberNodeUids)
+                    if (fleetRegistry.IsNodeEligibleForNavigationTask(f.fleetId, uid, out _)) eligible++;
+                sb.AppendFormat(" - [{0}] {1} | RemoteVPN={2} | Members={3} | MissionEligible={4} | Maint={5} | Quarantined={6}\n",
+                    f.fleetId, f.displayName, f.isRemoteVpn, f.memberNodeUids.Count, eligible,
                     f.maintenanceNodeUids.Count, f.quarantinedNodeUids.Count);
             }
+            if (discoveryService != null && discoveryService.DeviceCount > 0)
+            {
+                sb.AppendLine("--- Filtered Nodes ---");
+                foreach (var d in discoveryService.Devices.Values)
+                {
+                    if (!MatchesNodeFilter(d)) continue;
+                    bool elig = fleetRegistry.IsNodeEligibleForNavigationTask(fleetRegistry.ActiveFleetId, d.nodeUid, out string eligReason);
+                    sb.AppendFormat("  * {0} ({1}) | Type={2} | Trust={3} | Eligible={4} ({5})\n",
+                        d.displayName, d.nodeUid, d.nodeType, d.trustState, elig, eligReason);
+                }
+            }
+        }
+
+        public bool MatchesNodeFilter(DiscoveredDeviceRecord d)
+        {
+            if (d == null) return false;
+            if (!string.IsNullOrEmpty(searchQuery))
+            {
+                bool hit = (d.nodeUid != null && d.nodeUid.IndexOf(searchQuery, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                           (d.displayName != null && d.displayName.IndexOf(searchQuery, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                           (d.nodeType != null && d.nodeType.IndexOf(searchQuery, StringComparison.OrdinalIgnoreCase) >= 0);
+                if (!hit) return false;
+            }
+            if (activeNodeFilter == NodeFilterMode.DiscoveredUntrusted) return d.trustState == NodeTrustState.UntrustedDiscovered;
+            if (activeNodeFilter == NodeFilterMode.TrustedPaired) return d.trustState == NodeTrustState.PairedVerified;
+            if (activeNodeFilter == NodeFilterMode.RelaysOnly) return string.Equals(d.nodeType, "RELAY", StringComparison.OrdinalIgnoreCase);
+            if (activeNodeFilter == NodeFilterMode.MissionEligible)
+                return fleetRegistry != null && fleetRegistry.IsNodeEligibleForNavigationTask(fleetRegistry.ActiveFleetId, d.nodeUid, out _);
+            if (activeNodeFilter == NodeFilterMode.MaintenanceOrQuarantined)
+                return d.trustState == NodeTrustState.Quarantined || d.trustState == NodeTrustState.Revoked ||
+                       (fleetRegistry?.ActiveFleet != null && (fleetRegistry.ActiveFleet.maintenanceNodeUids.Contains(d.nodeUid) || fleetRegistry.ActiveFleet.quarantinedNodeUids.Contains(d.nodeUid)));
+            return true;
         }
 
         private void BuildRobotManager(StringBuilder sb)

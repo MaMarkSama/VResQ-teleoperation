@@ -117,6 +117,16 @@ public static class SwarmCommandCenterEditor
         cfgDiag.robotProfiles = robotProfs;
         cfgDiag.apiClient = apiClient;
 
+        var wizard = rig.AddComponent<FirstRunSetupWizardController>();
+        wizard.interfaceManager = netIfMgr;
+        wizard.discoveryService = discSvc;
+        wizard.connectionManager = connMgr;
+        wizard.fleetRegistry = fleetReg;
+        wizard.robotProfiles = robotProfs;
+        wizard.remoteGateway = remoteGw;
+        wizard.configDiagnostics = cfgDiag;
+        wizard.safetyGuard = safetyGuard;
+
         // 4. 3D Tactical Table Digital Twin
         var tableObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
         tableObj.name = "TacticalTable";
@@ -147,6 +157,7 @@ public static class SwarmCommandCenterEditor
         uiComp.remoteGateway = remoteGw;
         uiComp.robotProfiles = robotProfs;
         uiComp.configDiagnostics = cfgDiag;
+        uiComp.setupWizard = wizard;
 
         // 6. XR + Desktop Tactical Interactor
         var interactor = rig.AddComponent<XRTacticalInteractor>();
