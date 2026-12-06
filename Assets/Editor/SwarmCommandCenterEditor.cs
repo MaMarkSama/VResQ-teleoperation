@@ -8,6 +8,9 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
 using VResQ.SwarmCommandCenter;
+using VResQ.SwarmCommandCenter.Fleet;
+using VResQ.SwarmCommandCenter.Networking;
+using Debug = UnityEngine.Debug;
 
 public static class SwarmCommandCenterEditor
 {
@@ -89,6 +92,31 @@ public static class SwarmCommandCenterEditor
         cameraWallCtrl.activeVision = activeVision;
         cameraWallCtrl.apiClient = apiClient;
 
+        // V2 Dynamic Networking, Multi-Fleet, Remote Gateway, Profiles & Diagnostics (N1-N15)
+        var netIfMgr = rig.AddComponent<NetworkInterfaceManager>();
+        var discSvc = rig.AddComponent<DynamicRobotDiscoveryService>();
+        discSvc.interfaceManager = netIfMgr;
+        var connMgr = rig.AddComponent<VResqConnectionManager>();
+        connMgr.interfaceManager = netIfMgr;
+        connMgr.discoveryService = discSvc;
+        connMgr.apiClient = apiClient;
+        connMgr.operatorModeManager = modeManager;
+
+        var fleetReg = rig.AddComponent<MultiFleetRegistry>();
+        fleetReg.EnsureDefaultFleet();
+        var remoteGw = rig.AddComponent<RemoteAccessGatewayManager>();
+        remoteGw.interfaceManager = netIfMgr;
+        remoteGw.discoveryService = discSvc;
+        var robotProfs = rig.AddComponent<RobotProfileManager>();
+        var cfgDiag = rig.AddComponent<NetworkConfigAndDiagnostics>();
+        cfgDiag.interfaceManager = netIfMgr;
+        cfgDiag.discoveryService = discSvc;
+        cfgDiag.connectionManager = connMgr;
+        cfgDiag.fleetRegistry = fleetReg;
+        cfgDiag.remoteGateway = remoteGw;
+        cfgDiag.robotProfiles = robotProfs;
+        cfgDiag.apiClient = apiClient;
+
         // 4. 3D Tactical Table Digital Twin
         var tableObj = GameObject.CreatePrimitive(PrimitiveType.Cube);
         tableObj.name = "TacticalTable";
@@ -107,10 +135,18 @@ public static class SwarmCommandCenterEditor
         twin.metersPerBackendMeter = 0.35f;
         twin.tableSurfaceY = 0.02f;
 
-        // 5. World-Space Command Center Canvas (12 sections + 5 mode switchers + global E-Stop)
+        // 5. World-Space Command Center Canvas (12 primary nav + V2 sections + 5 mode switchers + global E-Stop)
         var canvasObj = BuildCommandCenterCanvas(
             rig.transform, modeManager, fleetStore, apiClient, safetyGuard,
             missionPlanner, activeVision, cameraWallCtrl, twin, topologyCtrl, decisionCtrl, simLab, replayCtrl);
+        var uiComp = canvasObj.GetComponent<SwarmCommandCenterUI>();
+        uiComp.interfaceManager = netIfMgr;
+        uiComp.discoveryService = discSvc;
+        uiComp.connectionManager = connMgr;
+        uiComp.fleetRegistry = fleetReg;
+        uiComp.remoteGateway = remoteGw;
+        uiComp.robotProfiles = robotProfs;
+        uiComp.configDiagnostics = cfgDiag;
 
         // 6. XR + Desktop Tactical Interactor
         var interactor = rig.AddComponent<XRTacticalInteractor>();
@@ -171,6 +207,47 @@ public static class SwarmCommandCenterEditor
 
         Debug.Log("[SWARM_CC_EDITOR] PASS ValidateScene: all checks green.");
     }
+
+    [MenuItem("V-ResQ/Swarm Command Center/Setup Network and Fleet Manager")]
+    public static void SetupNetworkAndFleetManager() => SetupCommandCenterScene();
+
+    [MenuItem("V-ResQ/Swarm Command Center/Validate Network Configuration")]
+    public static void ValidateNetworkConfiguration()
+    {
+        ValidateScene();
+        var api = UnityEngine.Object.FindFirstObjectByType<VResqSwarmApiClient>();
+        Require(string.IsNullOrEmpty(api.coordinatorHost), "No hardcoded robot IP in VResqSwarmApiClient.coordinatorHost");
+        var netIf = UnityEngine.Object.FindFirstObjectByType<NetworkInterfaceManager>();
+        var conn = UnityEngine.Object.FindFirstObjectByType<VResqConnectionManager>();
+        var reg = UnityEngine.Object.FindFirstObjectByType<MultiFleetRegistry>();
+        var gw = UnityEngine.Object.FindFirstObjectByType<RemoteAccessGatewayManager>();
+        Require(netIf != null && conn != null && reg != null && gw != null, "All V2 Networking & Multi-Fleet managers wired");
+        Require(!gw.remoteAccessEnabled && !gw.remoteMotionApproved, "Remote access & remote motion disabled by default");
+        Debug.Log("[SWARM_CC_EDITOR] PASS ValidateNetworkConfiguration");
+    }
+
+    [MenuItem("V-ResQ/Swarm Command Center/Discover Local Fleet")]
+    public static void DiscoverLocalFleet()
+    {
+        var netIf = UnityEngine.Object.FindFirstObjectByType<NetworkInterfaceManager>();
+        if (netIf != null)
+        {
+            int count = netIf.RefreshInterfaces(true);
+            Debug.Log("[SWARM_CC_EDITOR] Enumerated " + count + " OS interfaces. Selected: " + (netIf.SelectedInterface?.name ?? "NONE"));
+        }
+    }
+
+    [MenuItem("V-ResQ/Swarm Command Center/Validate API Contracts")]
+    public static void ValidateApiContracts() => SwarmCommandCenterInteractiveValidation.RunAll();
+
+    [MenuItem("V-ResQ/Swarm Command Center/Validate Safety Authority")]
+    public static void ValidateSafetyAuthority() => SwarmCommandCenterNetworkV2Tests.RunAll();
+
+    [MenuItem("V-ResQ/Swarm Command Center/Run Network Regression")]
+    public static void RunNetworkRegression() => SwarmCommandCenterNetworkV2Tests.RunAll();
+
+    [MenuItem("V-ResQ/Swarm Command Center/Run Swarm Regression")]
+    public static void RunSwarmRegression() => SwarmCommandCenterRegressionChecks.RunAll();
 
     [MenuItem("V-ResQ/Swarm Command Center/Run Regression Checks")]
     public static void RunRegressionChecks()
@@ -277,11 +354,10 @@ public static class SwarmCommandCenterEditor
             new Vector2(560f, 375f), new Vector2(240f, 42f), CommandCenterTheme.SafetyRed, 16f);
         estopBtn.onClick.AddListener(() => safetyGuard.RequestGlobalEmergencyStop());
 
-        // Left Navigation Rail (12 Sections)
-        var sections = (CommandCenterSection[])Enum.GetValues(typeof(CommandCenterSection));
-        for (int i = 0; i < sections.Length; i++)
+        // Left Navigation Rail (12 Primary Sections; all 21 V2 sections accessible via UI controller)
+        for (int i = 0; i < 12; i++)
         {
-            var sec = sections[i];
+            var sec = (CommandCenterSection)i;
             float y = 260f - i * 48f;
             var btn = CreateButton(canvasObj.transform, "Nav_" + sec, CommandCenterTheme.SectionLabel(sec),
                 new Vector2(-560f, y), new Vector2(260f, 40f), CommandCenterTheme.BgGraphite, 15f);

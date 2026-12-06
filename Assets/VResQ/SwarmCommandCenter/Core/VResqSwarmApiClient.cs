@@ -42,9 +42,9 @@ namespace VResQ.SwarmCommandCenter
         public static VResqSwarmApiClient Instance { get; private set; }
 
         [Header("Coordinator Endpoint")]
-        public string coordinatorHost = "192.168.1.138";
+        public string coordinatorHost = ""; // Resolved dynamically via VResqConnectionManager (no hardcoded IP)
         public int coordinatorPort = 8000;
-        public string operatorToken = "";
+        [NonSerialized] public string operatorToken = ""; // Never serialized into scene/prefab assets
 
         [Header("Polling & Retry")]
         [Range(0.25f, 5.0f)] public float pollIntervalSeconds = 1.0f;

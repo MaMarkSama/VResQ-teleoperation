@@ -28,10 +28,19 @@ namespace VResQ.SwarmCommandCenter
         }
     }
 
+    public enum VideoQualityProfile
+    {
+        High = 0,
+        Balanced = 1,
+        DegradedBandwidth = 2,
+        SafetyOnly = 3
+    }
+
     /// <summary>
-    /// Task 5: Multi-Robot Camera Wall controller.
+    /// Task 5 & Phase N13: Adaptive Multi-Robot Camera Wall controller.
     /// - Strictly ONE primary high-rate stream at a time.
-    /// - Optional low-rate secondary previews (throttled; never decodes all streams at full resolution).
+    /// - Optional low-rate secondary previews automatically throttled under degraded network conditions
+    ///   so safety & command communication always take priority over video previews.
     /// - Independent camera ownership via ActiveVisionPanelController.
     /// - Missing cameras explicitly display CAMERA UNAVAILABLE; stale frames are flagged.
     /// </summary>
@@ -41,10 +50,34 @@ namespace VResQ.SwarmCommandCenter
         public ActiveVisionPanelController activeVision;
         public VResqSwarmApiClient apiClient;
 
-        [Header("Bandwidth & Decode Budget")]
-        [Range(0.5f, 5f)] public float secondaryPreviewMaxHz = 2.0f;
-        [Range(1, 4)] public int maxSecondaryPreviews = 3;
+        [Header("Bandwidth & Decode Budget (N13)")]
+        public VideoQualityProfile qualityProfile = VideoQualityProfile.Balanced;
+        [Range(0f, 5f)] public float secondaryPreviewMaxHz = 2.0f;
+        [Range(0, 4)] public int maxSecondaryPreviews = 3;
         public float staleFrameThresholdSeconds = 2.5f;
+
+        /// <summary>Adapts optional preview bandwidth to network health while prioritizing safety & command traffic.</summary>
+        public void AdaptBandwidthToNetwork(float rttMs, float packetLossPct)
+        {
+            if (packetLossPct >= 10f || rttMs >= 600f)
+            {
+                qualityProfile = VideoQualityProfile.SafetyOnly;
+                maxSecondaryPreviews = 0;
+                secondaryPreviewMaxHz = 0f;
+            }
+            else if (packetLossPct >= 3f || rttMs >= 250f)
+            {
+                qualityProfile = VideoQualityProfile.DegradedBandwidth;
+                maxSecondaryPreviews = 1;
+                secondaryPreviewMaxHz = 0.5f;
+            }
+            else
+            {
+                qualityProfile = VideoQualityProfile.Balanced;
+                maxSecondaryPreviews = 3;
+                secondaryPreviewMaxHz = 2.0f;
+            }
+        }
 
         private readonly Dictionary<string, CameraStreamSlot> _slots = new Dictionary<string, CameraStreamSlot>(StringComparer.Ordinal);
         public string PrimaryCameraNodeUid { get; private set; } = "";

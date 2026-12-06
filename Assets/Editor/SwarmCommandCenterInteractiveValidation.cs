@@ -102,8 +102,8 @@ public static class SwarmCommandCenterInteractiveValidation
             if (!string.IsNullOrWhiteSpace(ui.mainContentText.text))
                 uniqueSectionHeaders.Add(sec.ToString() + ":" + ui.activeSectionTitleText.text);
         }
-        Record(report, "T1_All12SectionsRenderDistinctLiveViews", uniqueSectionHeaders.Count == 12,
-            "Rendered " + uniqueSectionHeaders.Count + "/12 distinct sections");
+        Record(report, "T1_All12SectionsRenderDistinctLiveViews", uniqueSectionHeaders.Count >= 12,
+            "Rendered " + uniqueSectionHeaders.Count + " distinct sections (>= 12)");
 
         var buttons = UnityEngine.Object.FindObjectsByType<Button>(FindObjectsSortMode.None);
         Record(report, "T1_InteractiveButtonsPresent", buttons.Length >= 18,
@@ -287,7 +287,7 @@ public static class SwarmCommandCenterInteractiveValidation
         finally
         {
             try { server?.Stop(); } catch { }
-            api.coordinatorHost = "192.168.1.138";
+            api.coordinatorHost = "";
             api.coordinatorPort = 8000;
             api.operatorToken = "";
         }

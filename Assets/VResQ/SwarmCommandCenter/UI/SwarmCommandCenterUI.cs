@@ -4,6 +4,8 @@ using Newtonsoft.Json.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+using VResQ.SwarmCommandCenter.Fleet;
+using VResQ.SwarmCommandCenter.Networking;
 
 namespace VResQ.SwarmCommandCenter
 {
@@ -40,6 +42,13 @@ namespace VResQ.SwarmCommandCenter
         public ExplainableDecisionController explainableDecisions;
         public SimulationLabController simulationLab;
         public BenchmarkReplayController benchmarkReplay;
+        public NetworkInterfaceManager interfaceManager;
+        public DynamicRobotDiscoveryService discoveryService;
+        public VResqConnectionManager connectionManager;
+        public MultiFleetRegistry fleetRegistry;
+        public RemoteAccessGatewayManager remoteGateway;
+        public RobotProfileManager robotProfiles;
+        public NetworkConfigAndDiagnostics configDiagnostics;
 
         [Header("UI Text Targets (Wired by SwarmCommandCenterEditor)")]
         public TMP_Text headerStatusText;
@@ -170,8 +179,12 @@ namespace VResQ.SwarmCommandCenter
             if (headerStatusText != null && modeManager != null)
             {
                 int nCount = fleetStore != null ? fleetStore.NodeCount : 0;
+                string fleetTag = fleetRegistry != null ? fleetRegistry.ActiveFleetId : "default-local";
+                string connTag = connectionManager != null ? (connectionManager.CurrentMode + ":" + connectionManager.CurrentState) : "LOCAL";
                 headerStatusText.text = string.Format(
-                    "V-RESQ LEVEL 5+ | {0} | NODES: {1} | FSM: {2} (E{3})",
+                    "V-RESQ V2 | FLEET: {0} | {1} | {2} | NODES: {3} | FSM: {4} (E{5})",
+                    fleetTag,
+                    connTag,
                     OperatorModeManager.GetModeDisplayName(modeManager.CurrentMode),
                     nCount,
                     fleetStore != null ? fleetStore.MissionFsmState : "IDLE",
@@ -236,8 +249,106 @@ namespace VResQ.SwarmCommandCenter
                 case CommandCenterSection.Settings:
                     BuildSettings(_sb);
                     break;
+                case CommandCenterSection.ConnectionManager:
+                    BuildConnectionManager(_sb);
+                    break;
+                case CommandCenterSection.FleetManager:
+                    BuildFleetManager(_sb);
+                    break;
+                case CommandCenterSection.RobotManager:
+                    BuildRobotManager(_sb);
+                    break;
+                case CommandCenterSection.NetworkTopology:
+                    if (topologyController != null) _sb.Append(topologyController.BuildTopologySummary(Time.realtimeSinceStartupAsDouble));
+                    break;
+                case CommandCenterSection.RemoteAccess:
+                    BuildRemoteAccess(_sb);
+                    break;
+                case CommandCenterSection.TaskManagement:
+                    BuildSwarmControl(_sb);
+                    break;
+                case CommandCenterSection.DecisionInspector:
+                    if (explainableDecisions != null) _sb.Append(explainableDecisions.BuildExplainableSummary());
+                    break;
+                case CommandCenterSection.SafetyCenter:
+                    BuildSafetyCenter(_sb);
+                    break;
+                case CommandCenterSection.Diagnostics:
+                    if (configDiagnostics != null) _sb.Append(configDiagnostics.ExportRedactedDiagnosticsJson());
+                    break;
             }
             mainContentText.text = _sb.ToString();
+        }
+
+        private void BuildConnectionManager(StringBuilder sb)
+        {
+            sb.AppendLine("=== DYNAMIC CONNECTION & INTERFACE MANAGER (NO HARDCODED IPS) ===");
+            if (connectionManager != null)
+            {
+                sb.AppendFormat("Mode: {0} | State: {1} | Endpoint: {2} | LeaseValid: {3}\n",
+                    connectionManager.CurrentMode, connectionManager.CurrentState,
+                    string.IsNullOrEmpty(connectionManager.ActiveEndpointUrl) ? "(none)" : connectionManager.ActiveEndpointUrl,
+                    connectionManager.ActiveControlLeaseValid);
+            }
+            if (interfaceManager != null)
+            {
+                sb.AppendFormat("OS Interfaces: {0} | AutoSelect: {1} | Active: {2}\n",
+                    interfaceManager.Interfaces.Count, interfaceManager.autoSelectInterface,
+                    interfaceManager.SelectedInterface?.name ?? "NONE");
+            }
+            if (discoveryService != null)
+                sb.AppendFormat("Discovered Devices (node_uid keyed): {0}\n", discoveryService.DeviceCount);
+        }
+
+        private void BuildFleetManager(StringBuilder sb)
+        {
+            sb.AppendLine("=== MULTI-FLEET REGISTRY ===");
+            if (fleetRegistry == null) { sb.AppendLine("MultiFleetRegistry not wired."); return; }
+            sb.AppendFormat("Active Fleet: {0} | Registered Fleets: {1}\n", fleetRegistry.ActiveFleetId, fleetRegistry.Fleets.Count);
+            foreach (var kv in fleetRegistry.Fleets)
+            {
+                var f = kv.Value;
+                sb.AppendFormat(" - [{0}] {1} | RemoteVPN={2} | Members={3} | Maint={4} | Quarantined={5}\n",
+                    f.fleetId, f.displayName, f.isRemoteVpn, f.memberNodeUids.Count,
+                    f.maintenanceNodeUids.Count, f.quarantinedNodeUids.Count);
+            }
+        }
+
+        private void BuildRobotManager(StringBuilder sb)
+        {
+            sb.AppendLine("=== ROBOT PROFILES & CAPABILITY READINESS ===");
+            if (robotProfiles == null) { sb.AppendLine("RobotProfileManager not wired."); return; }
+            sb.AppendFormat("Registered Robot Profiles: {0}\n", robotProfiles.Profiles.Count);
+            foreach (var kv in robotProfiles.Profiles)
+            {
+                var p = kv.Value;
+                sb.AppendFormat(" - {0} ({1}, {2}) | {3:F0}x{4:F0} cm | VerifiedHW={5} | FW=V{6}\n",
+                    p.nodeUid, p.nodeType, p.profileName, p.lengthCm, p.widthCm, p.verifiedHardwareReady, p.firmwareProtocolVersion);
+            }
+        }
+
+        private void BuildRemoteAccess(StringBuilder sb)
+        {
+            sb.AppendLine("=== SELF-HOSTED REMOTE ACCESS (WIREGUARD VPN + TLS) ===");
+            if (remoteGateway == null) { sb.AppendLine("RemoteAccessGatewayManager not wired."); return; }
+            sb.AppendFormat("Remote Kill-Switch: {0} | Remote Motion Approved: {1} | Local Supervision: {2} | Role: {3}\n",
+                remoteGateway.remoteAccessEnabled ? "ENABLED" : "DISABLED",
+                remoteGateway.remoteMotionApproved, remoteGateway.localSupervisionConfirmed, remoteGateway.currentRole);
+            sb.AppendFormat("Gateway Host: {0} | RequireVPN: {1} | EnforceTLS: {2} | Audit Entries: {3}\n",
+                string.IsNullOrEmpty(remoteGateway.gatewayConfig.dnsHostname) ? "(unconfigured)" : remoteGateway.gatewayConfig.dnsHostname,
+                remoteGateway.gatewayConfig.requireWireGuardVpn,
+                remoteGateway.gatewayConfig.enforceTlsCertificateValidation,
+                remoteGateway.AuditLog.Count);
+        }
+
+        private void BuildSafetyCenter(StringBuilder sb)
+        {
+            sb.AppendLine("=== SAFETY & DISTRIBUTED AUTHORITY CENTER ===");
+            sb.AppendLine("Banner: " + (safetyGuard != null ? safetyGuard.LastSafetyBanner : "UNWIRED"));
+            sb.AppendLine("Policy: mission_enabled=false & physical_autonomy_enabled=false by default.");
+            sb.AppendLine("Policy: Local ESP32 watchdog remains independent of Unity, VPN gateway, and Internet.");
+            if (connectionManager != null)
+                sb.AppendFormat("Control Lease Invalidations (on disconnect/endpoint switch): {0}\n", connectionManager.LeaseInvalidationCount);
         }
 
         private void BuildTeleoperation(StringBuilder sb)

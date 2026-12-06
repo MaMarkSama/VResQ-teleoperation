@@ -1,0 +1,5 @@
+metric,domain,node_count,measured_ms,notes
+os_interface_enumeration,DESKTOP_HEADLESS,0,19.07,NetworkInterface.GetAllNetworkInterfaces
+discovery_upsert_dedup,SIMULATED,100,0.892,100 node_uid discovery records + duplicate check
+reconnect_backoff_decision,SIMULATED,1,0.163,Disconnect lease invalidation + jitter backoff
+multifleet_membership_sync,SIMULATED,100,0.416,100 simulated nodes registered in MultiFleetRegistry
