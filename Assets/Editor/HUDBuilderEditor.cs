@@ -118,7 +118,7 @@ public class HUDBuilderEditor : EditorWindow
         VResqAutoDiscovery autoDiscovery = hudRoot.AddComponent<VResqAutoDiscovery>();
 
         VResqClient client = hudRoot.AddComponent<VResqClient>();
-        client.robotIp = "192.168.1.138";
+        client.robotIp = "";
         client.port = 8000;
 
         VResqCameraReceiver camReceiver = hudRoot.AddComponent<VResqCameraReceiver>();

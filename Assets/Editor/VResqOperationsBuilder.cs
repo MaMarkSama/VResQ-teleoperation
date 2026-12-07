@@ -26,10 +26,10 @@ public static class VResqOperationsBuilder
         feedback.output.name = "Operations_Feedback";
         var navigation = Rect("Operations_Navigation", hud.transform, new Vector2(0, 600), new Vector2(1740, 62));
         navigation.gameObject.AddComponent<Image>().color = new Color(.015f, .045f, .055f, .98f);
-        view.tabs = new Button[6];
-        string[] names = { "Live", "Telemetry", "Protocol", "Swarm", "System", "Controls" };
-        for (int i = 0; i < names.Length; i++) view.tabs[i] = Button(navigation, names[i], -740 + i * 245, 0, 230);
-        Button(navigation, "Settings", 740, 0, 220);
+        string[] names = { "Live", "Telemetry", "Protocol", "Swarm", "System", "Controls", "Command" };
+        view.tabs = new Button[names.Length];
+        for (int i = 0; i < names.Length; i++) view.tabs[i] = Button(navigation, names[i], -750 + i * 214, 0, 200);
+        Button(navigation, "Settings", 748, 0, 200);
         // Bind this button persistently because scene reconstruction runs outside Play mode.
         var settingsButton = navigation.Find("Settings").GetComponent<Button>();
         UnityEditor.Events.UnityEventTools.AddPersistentListener(settingsButton.onClick, hud.ToggleSettingsModal);
@@ -37,6 +37,96 @@ public static class VResqOperationsBuilder
         panel.localPosition = new Vector3(0, 0, -8);
         panel.gameObject.AddComponent<Image>().color = new Color(.015f, .04f, .055f, .99f);
         view.panel = panel.gameObject;
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(SwarmCommandCenterEditor.PrefabPath);
+        if (prefab == null) throw new System.InvalidOperationException("Swarm Command Center prefab is missing.");
+        view.commandRig = (GameObject)PrefabUtility.InstantiatePrefab(prefab, panel);
+        view.commandRig.transform.localPosition = Vector3.zero;
+        view.commandRig.transform.localRotation = Quaternion.identity;
+        foreach (string name in new[] { "TacticalTable", "TableMarkerRoot" })
+        {
+            var item = view.commandRig.transform.Find(name);
+            if (item != null) item.gameObject.SetActive(false);
+        }
+        var command = view.commandRig.transform.Find("CommandCenterCanvas").GetComponent<RectTransform>();
+        command.localPosition = new Vector3(0, -27, 0);
+        command.localRotation = Quaternion.identity;
+        command.localScale = Vector3.one * 1.09f;
+        // The parent HUD owns both desktop and XR raycasts.
+        var commandCanvas = command.GetComponent<Canvas>();
+        if (commandCanvas != null)
+        {
+            PrefabUtility.UnpackPrefabInstance(view.commandRig, PrefabUnpackMode.OutermostRoot, InteractionMode.AutomatedAction);
+            Object.DestroyImmediate(command.GetComponent<GraphicRaycaster>());
+            Object.DestroyImmediate(commandCanvas);
+        }
+        var shell = Object.FindFirstObjectByType<VResQ.SwarmCommandCenter.UnifiedOperationShellController>();
+        if (shell != null)
+        {
+            UnifiedOperationV3Editor.EnsureMapButton(shell.layoutManager?.unifiedCanvasRoot?.Find("UnifiedTopBar"));
+            var ui = command.GetComponent<VResQ.SwarmCommandCenter.SwarmCommandCenterUI>();
+            ui.modeManager = shell.modeManager;
+            ui.fleetStore = shell.fleetStore;
+            ui.apiClient = shell.apiClient;
+            ui.safetyGuard = shell.safetyGuard;
+            ui.connectionManager = shell.connectionManager;
+            ui.fleetRegistry = shell.fleetRegistry;
+            ui.missionPlanner = shell.missionPlanner;
+            ui.activeVision = shell.activeVision;
+            ui.cameraWall = shell.cameraWall;
+            ui.digitalTwin = shell.digitalTwin;
+            ui.topologyController = shell.topologyController;
+            ui.explainableDecisions = shell.explainableDecisions;
+            ui.simulationLab = shell.simulationLab;
+            ui.benchmarkReplay = shell.benchmarkReplay;
+            command.SetParent(panel, false);
+            Object.DestroyImmediate(view.commandRig);
+            view.commandRig = command.gameObject;
+        }
+        if (command.Find("AllocateTasks") == null) Button(command, "AllocateTasks", -105, -285, 190)
+            .GetComponentInChildren<TMP_Text>().text = "Allocate tasks";
+        if (command.Find("PauseMission") == null) Button(command, "PauseMission", 105, -285, 190)
+            .GetComponentInChildren<TMP_Text>().text = "Pause mission";
+        var stopLabel = command.Find("GlobalEStopButton")?.GetComponentInChildren<TMP_Text>();
+        if (stopLabel != null) stopLabel.text = "COORDINATOR E-STOP";
+        var report = command.GetComponent<VResQ.SwarmCommandCenter.SwarmCommandCenterUI>().mainContentText;
+        if (report != null && report.GetComponentInParent<ScrollRect>() == null)
+        {
+            var content = report.rectTransform;
+            var reportFrame = Rect("Command_Report_Viewport", command, content.anchoredPosition, content.sizeDelta);
+            reportFrame.gameObject.AddComponent<Image>().color = new Color(.06f, .09f, .12f, 1);
+            reportFrame.gameObject.AddComponent<RectMask2D>();
+            content.SetParent(reportFrame, false);
+            content.anchorMin = new Vector2(0, 1);
+            content.anchorMax = Vector2.one;
+            content.pivot = new Vector2(.5f, 1);
+            content.anchoredPosition = new Vector2(0, -12);
+            content.sizeDelta = new Vector2(-28, 0);
+            report.raycastTarget = false;
+            report.overflowMode = TextOverflowModes.Overflow;
+            content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+            var reportScroll = reportFrame.gameObject.AddComponent<ScrollRect>();
+            reportScroll.viewport = reportFrame;
+            reportScroll.content = content;
+            reportScroll.horizontal = false;
+            reportScroll.movementType = ScrollRect.MovementType.Clamped;
+        }
+        var frame = Rect("Swarm_Workspace_Header", panel, new Vector2(0, 468), new Vector2(1600, 68));
+        frame.gameObject.AddComponent<Image>().color = new Color(.035f, .12f, .14f, 1);
+        view.commandFrame = frame.gameObject;
+        view.backToOperationsButton = Button(frame, "< Operations", -638, 0, 270);
+        Text(frame, "COMMAND CENTER", new Vector2(-207, 0), new Vector2(368, 46), 26).raycastTarget = false;
+        view.commandEndpoint = Text(frame, "NO NODE SELECTED", new Vector2(520, 0), new Vector2(440, 44), 20);
+        view.commandEndpoint.raycastTarget = false;
+        view.commandEndpoint.overflowMode = TextOverflowModes.Ellipsis;
+        var overlays = new List<GameObject>();
+        foreach (string name in new[] { "Video_Data_Controls", "Curved_Surround_Screen" })
+        {
+            var overlay = hud.transform.Find(name);
+            if (overlay != null) overlays.Add(overlay.gameObject);
+        }
+        view.commandHiddenOverlays = overlays.ToArray();
+        frame.gameObject.SetActive(false);
+        view.commandRig.SetActive(false);
         view.heading = Text(panel, "Telemetry", new Vector2(-570, 450), new Vector2(480, 65), 36);
         view.summary = Text(panel, "Waiting for response", new Vector2(0, 350), new Vector2(1610, 92), 24);
         view.status = Text(panel, "No payload", new Vector2(0, 275), new Vector2(1610, 40), 18);

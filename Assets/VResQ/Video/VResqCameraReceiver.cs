@@ -19,7 +19,7 @@ namespace VResQ.Video
     public class VResqCameraReceiver : MonoBehaviour
     {
         [Header("Stream Target")]
-        public string streamUrl = "http://192.168.1.138:8000/video_feed";
+        public string streamUrl = "";
 
         [Header("Optional Target Displays")]
         public RawImage targetRawImage;
@@ -44,7 +44,7 @@ namespace VResQ.Video
         [SerializeField] private int framesReceived = 0;
         public int FramesReceived => framesReceived;
 
-        [SerializeField] private string activeCameraSourceIp = "192.168.1.138";
+        [SerializeField] private string activeCameraSourceIp = "";
         public string ActiveCameraSourceIp => activeCameraSourceIp;
         private float _lastFrameRealtime = -1f;
         public VResqFrameMetadata DisplayedMetadata { get; private set; }
@@ -67,7 +67,7 @@ namespace VResQ.Video
         private bool _hasNewFrame = false;
         private volatile string _rejectedSourceIp;
 
-        private string _preferredIp = "192.168.1.138";
+        private string _preferredIp = "";
         private int _preferredPort = 8000;
         private bool _automaticCameraSelection = true;
         public bool AutomaticCameraSelection => _automaticCameraSelection;
@@ -292,6 +292,7 @@ namespace VResQ.Video
         public void StartStream()
         {
             StopStream();
+            if (string.IsNullOrWhiteSpace(_preferredIp)) return;
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
             isStreaming = true;

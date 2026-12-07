@@ -68,6 +68,10 @@ namespace VResQ.SwarmCommandCenter
         public int FailedHttpRequests { get; private set; }
         public int ReconnectCount { get; private set; }
         public bool IsCoordinatorReachable { get; private set; }
+        private string level5Endpoint = "";
+        private double level5VerifiedAt = double.NegativeInfinity;
+        public bool HasRecentLevel5Status => level5Endpoint == BaseUrl &&
+            Time.realtimeSinceStartupAsDouble - level5VerifiedAt < 12;
         public float LastMeasuredRttMs { get; private set; } = -1f;
         public string LastNetworkEvent { get; private set; } = "IDLE (polling disabled by default)";
         public float MeasuredHttpLossPct => TotalHttpRequests > 0 ? (100f * FailedHttpRequests / TotalHttpRequests) : 0f;
@@ -95,6 +99,8 @@ namespace VResQ.SwarmCommandCenter
 
         private void OnEnable()
         {
+            if (string.IsNullOrEmpty(operatorToken))
+                operatorToken = Environment.GetEnvironmentVariable("VRESQ_OPERATOR_TOKEN") ?? "";
             if (fleetStore == null) fleetStore = FleetStateStore.Instance;
             if (modeManager == null) modeManager = OperatorModeManager.Instance;
             if (autoPoll && _pollCoroutine == null)
@@ -141,6 +147,7 @@ namespace VResQ.SwarmCommandCenter
         public IEnumerator PollCoordinatorOnce()
         {
             bool anyOk = false;
+            string polledEndpoint = BaseUrl;
             yield return GetJson("/api/state", (ok, rtt, obj) =>
             {
                 if (ok && obj != null)
@@ -164,9 +171,15 @@ namespace VResQ.SwarmCommandCenter
                 if (ok && obj != null)
                 {
                     anyOk = true;
+                    if (polledEndpoint == BaseUrl && obj["level5"] is JObject)
+                    {
+                        level5Endpoint = polledEndpoint;
+                        level5VerifiedAt = Time.realtimeSinceStartupAsDouble;
+                    }
                     ApplyLevel5StatusJson(obj);
                     OnLevel5StatusReceived?.Invoke(obj);
                 }
+                else if (level5Endpoint == polledEndpoint) level5VerifiedAt = double.NegativeInfinity;
             });
 
             if (pollTimelineAndCamera)
@@ -488,8 +501,7 @@ namespace VResQ.SwarmCommandCenter
 
                 if (req.result == UnityWebRequest.Result.Success)
                 {
-                    ack.state = CommandAckState.Accepted;
-                    ack.detail = "HTTP 200 ACK (command received by backend; does not confirm physical motion/stop)";
+                    ApplyCommandResponse(ack, req.downloadHandler.text);
                 }
                 else if (req.error != null && req.error.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
@@ -505,6 +517,22 @@ namespace VResQ.SwarmCommandCenter
                 LastAck = ack;
                 OnCommandAckUpdated?.Invoke(ack);
                 callback?.Invoke(ack);
+            }
+        }
+
+        public static void ApplyCommandResponse(CommandAckRecord ack, string json)
+        {
+            try
+            {
+                var payload = JObject.Parse(json);
+                bool ok = payload["ok"]?.Type == JTokenType.Boolean && payload.Value<bool>("ok");
+                ack.state = ok ? CommandAckState.Accepted : CommandAckState.Rejected;
+                ack.detail = payload.Value<string>("reason") ?? (ok ? "Backend accepted; physical result not verified" : "Backend did not confirm command");
+            }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                ack.state = CommandAckState.Rejected;
+                ack.detail = "Invalid command response";
             }
         }
     }

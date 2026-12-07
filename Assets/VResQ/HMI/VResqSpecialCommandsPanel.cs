@@ -75,6 +75,12 @@ namespace VResQ.HMI
         public void SetDrawerOpen(bool open)
         {
             if (drawerRoot == null) return;
+            if (open)
+            {
+                var operations = GetComponent<VResqOperationsPanel>();
+                if (operations != null && operations.ActiveTab != "Live") return;
+                if (Application.isPlaying) GetComponent<VResqTeleopController>()?.SetDriveArmed(false);
+            }
             drawerRoot.SetActive(open);
             if (open)
             {

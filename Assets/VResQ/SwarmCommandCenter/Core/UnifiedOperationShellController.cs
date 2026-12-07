@@ -82,9 +82,11 @@ namespace VResQ.SwarmCommandCenter
         [SerializeField] private bool showSetupWizardOnFirstRun = false;
 
         public UnifiedOperationTab ActiveTab => activeTab;
+        public UnifiedOperationTab TabBeforeSwarm { get; private set; } = UnifiedOperationTab.Live;
         public int TabSwitchCount { get; private set; }
 
         private readonly StringBuilder _sb = new StringBuilder(1536);
+        private float nextWorkspaceRefresh;
 
         private void Awake()
         {
@@ -95,6 +97,37 @@ namespace VResQ.SwarmCommandCenter
         private void Start()
         {
             BindLegacyReferencesIfMissing();
+            DockToOperationsHud();
+            var nav = layoutManager?.unifiedCanvasRoot?.Find("UnifiedTabBar");
+            var top = layoutManager?.unifiedCanvasRoot?.Find("UnifiedTopBar");
+            if (top != null)
+            {
+                Bind(top, "UnifiedGlobalEStop", () => safetyGuard?.RequestGlobalEmergencyStop());
+                foreach (OperationLayoutMode layout in Enum.GetValues(typeof(OperationLayoutMode)))
+                    Bind(top, "Layout_" + layout, () => SelectLayout(layout));
+                Bind(top, "Layout_Reset", () => { layoutManager.ResetToDefaultLayout(); RenderActiveTab(); });
+                Bind(top, "Drawer_Expand", () => { layoutManager.SetDrawerExpanded(!layoutManager.DrawerExpanded); RenderActiveTab(); });
+                Bind(top, "Cam_Fullscreen", () =>
+                {
+                    bool expand = !layoutManager.FullscreenCamera;
+                    SelectTab(UnifiedOperationTab.Live);
+                    layoutManager.SetFullscreenCamera(expand);
+                });
+                Bind(top, "Tactical_Map", ToggleTacticalMap);
+            }
+            if (nav != null)
+            {
+                var canvas = layoutManager.unifiedCanvasRoot.GetComponent<Canvas>();
+                if (canvas != null) canvas.worldCamera = Camera.main;
+                var xrRaycaster = layoutManager.unifiedCanvasRoot.GetComponent<UnityEngine.XR.Interaction.Toolkit.UI.TrackedDeviceGraphicRaycaster>()
+                    ?? layoutManager.unifiedCanvasRoot.gameObject.AddComponent<UnityEngine.XR.Interaction.Toolkit.UI.TrackedDeviceGraphicRaycaster>();
+                xrRaycaster.ignoreReversedGraphics = false;
+                foreach (UnifiedOperationTab tab in Enum.GetValues(typeof(UnifiedOperationTab)))
+                {
+                    var button = nav.Find("Tab_" + tab)?.GetComponent<UnityEngine.UI.Button>();
+                    if (button != null) button.onClick.AddListener(() => SelectTab(tab));
+                }
+            }
             // Load saved non-secret config; show Setup Wizard banner if no saved profile exists
             if (configDiagnostics != null)
             {
@@ -106,6 +139,44 @@ namespace VResQ.SwarmCommandCenter
             // Start safely in PILOT_LAYOUT (original VR teleoperation remains primary view)
             layoutManager?.SetLayout(OperationLayoutMode.PILOT_LAYOUT);
             RenderActiveTab();
+        }
+
+        private static void Bind(Transform root, string name, UnityEngine.Events.UnityAction callback)
+        {
+            var button = root.Find(name)?.GetComponent<UnityEngine.UI.Button>();
+            if (button != null) button.onClick.AddListener(callback);
+        }
+
+        private void Update()
+        {
+            if (Time.unscaledTime < nextWorkspaceRefresh) return;
+            nextWorkspaceRefresh = Time.unscaledTime + .5f;
+            RenderActiveTab();
+        }
+
+        public void ToggleTacticalMap()
+        {
+            var operations = legacyVrHud != null ? legacyVrHud.GetComponent<VResqOperationsPanel>() : null;
+            if (operations == null) return;
+            if (operations.ActiveTab == "Table") SelectTab(activeTab);
+            else
+            {
+                inputContext?.SetContext(OperationInputContext.UiNavigation);
+                operations.Show("Table");
+            }
+        }
+
+        public void DockToOperationsHud()
+        {
+            var workspace = layoutManager?.unifiedCanvasRoot;
+            if (workspace == null || legacyVrHud == null) return;
+            if (workspace.parent != legacyVrHud.transform)
+                workspace.SetParent(legacyVrHud.transform, false);
+            workspace.localPosition = new Vector3(0, 230, -10);
+            workspace.localRotation = Quaternion.identity;
+            layoutManager.SetWorkspaceBaseScale(Vector3.one * 1.15f);
+            if (legacyVrHud.GetComponent<VResqOperationsPanel>()?.commandRig != null)
+                legacyVrHud.transform.Find("Operations_Navigation")?.gameObject.SetActive(false);
         }
 
         public void BindLegacyReferencesIfMissing()
@@ -130,12 +201,14 @@ namespace VResQ.SwarmCommandCenter
         /// </summary>
         public void SelectTab(UnifiedOperationTab tab)
         {
+            if (tab == UnifiedOperationTab.Swarm && activeTab != UnifiedOperationTab.Swarm) TabBeforeSwarm = activeTab;
             activeTab = tab;
             TabSwitchCount++;
 
             if (tab == UnifiedOperationTab.Live)
             {
                 inputContext?.SetContext(OperationInputContext.Teleoperation);
+                layoutManager?.SetLayout(OperationLayoutMode.PILOT_LAYOUT);
             }
             else if (tab == UnifiedOperationTab.Mission)
             {
@@ -169,6 +242,18 @@ namespace VResQ.SwarmCommandCenter
                     layoutManager.SetLayout(OperationLayoutMode.HYBRID_LAYOUT);
             }
 
+            var operations = legacyVrHud != null ? legacyVrHud.GetComponent<VResqOperationsPanel>() : null;
+            if (operations != null && operations.commandRig != null)
+            {
+                bool sharedPage = tab == UnifiedOperationTab.Swarm || tab == UnifiedOperationTab.Live ||
+                    tab == UnifiedOperationTab.Telemetry || tab == UnifiedOperationTab.Protocol ||
+                    tab == UnifiedOperationTab.System || tab == UnifiedOperationTab.Controls;
+                if (sharedPage)
+                {
+                    operations.Show(tab == UnifiedOperationTab.Swarm ? "Command" : tab.ToString());
+                }
+                else operations.Show("Workspace");
+            }
             RenderActiveTab();
         }
 
@@ -301,6 +386,8 @@ namespace VResQ.SwarmCommandCenter
                     break;
             }
             drawerBodyText.text = _sb.ToString();
+            var operations = legacyVrHud != null ? legacyVrHud.GetComponent<VResqOperationsPanel>() : null;
+            operations?.RenderWorkspace(TabLabel(activeTab), drawerBodyText.text, provTag, layoutManager != null && layoutManager.DrawerExpanded);
         }
 
         public static string TabLabel(UnifiedOperationTab t)

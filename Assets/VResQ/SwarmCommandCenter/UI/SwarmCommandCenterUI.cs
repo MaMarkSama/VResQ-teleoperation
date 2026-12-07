@@ -115,6 +115,7 @@ namespace VResQ.SwarmCommandCenter
 
         private bool _dirty = true;
         private float _lastRenderTime;
+        private string requestBlock = "";
         private readonly StringBuilder _sb = new StringBuilder(1024);
 
         private void OnEnable()
@@ -131,6 +132,65 @@ namespace VResQ.SwarmCommandCenter
             MarkDirty();
         }
 
+        private void Start()
+        {
+            var operations = GetComponentInParent<VResQ.Core.VResqOperationsPanel>();
+            if (operations != null && operations.commandFrame != null)
+            {
+                var bar = operations.commandFrame.GetComponent<RectTransform>();
+                AddWorkspaceButton(bar, "Live", 56, 126, operations.OpenLiveFromCommand);
+                AddWorkspaceButton(bar, "Nodes", 205, 140, operations.OpenNodesFromCommand);
+            }
+            foreach (OperatorMode mode in Enum.GetValues(typeof(OperatorMode)))
+                BindButton("Mode_" + mode, () => modeManager?.SetMode(mode));
+            foreach (CommandCenterSection section in Enum.GetValues(typeof(CommandCenterSection)))
+                BindButton("Nav_" + section, () => SelectSection(section));
+            BindButton("GlobalEStopButton", TriggerEmergencyStop);
+            BindButton("AllocateTasks", RequestAllocateTasks);
+            BindButton("PauseMission", () => RequestMissionFsm("pause"));
+        }
+
+        public static TMP_Text AddWorkspaceLabel(RectTransform parent, string text, float x, float width)
+        {
+            var go = new GameObject(text, typeof(RectTransform), typeof(TextMeshProUGUI));
+            var rect = go.GetComponent<RectTransform>();
+            rect.SetParent(parent, false);
+            rect.anchoredPosition = new Vector2(x, 0);
+            rect.sizeDelta = new Vector2(width, 46);
+            var label = go.GetComponent<TextMeshProUGUI>();
+            label.text = text;
+            label.fontSize = 20;
+            label.color = Color.white;
+            label.alignment = TextAlignmentOptions.Center;
+            label.textWrappingMode = TextWrappingModes.NoWrap;
+            label.overflowMode = TextOverflowModes.Ellipsis;
+            label.raycastTarget = false;
+            return label;
+        }
+
+        public static UnityEngine.UI.Button AddWorkspaceButton(RectTransform parent, string text, float x, float width,
+            UnityEngine.Events.UnityAction action)
+        {
+            var go = new GameObject(text, typeof(RectTransform), typeof(UnityEngine.UI.Image), typeof(UnityEngine.UI.Button));
+            var rect = go.GetComponent<RectTransform>();
+            rect.SetParent(parent, false);
+            rect.anchoredPosition = new Vector2(x, 0);
+            rect.sizeDelta = new Vector2(width, 48);
+            var image = go.GetComponent<UnityEngine.UI.Image>();
+            image.color = CommandCenterTheme.BorderSlate;
+            var button = go.GetComponent<UnityEngine.UI.Button>();
+            button.targetGraphic = image;
+            button.onClick.AddListener(action);
+            AddWorkspaceLabel(rect, text, 0, width - 14);
+            return button;
+        }
+
+        private void BindButton(string name, UnityEngine.Events.UnityAction action)
+        {
+            var button = transform.Find(name)?.GetComponent<UnityEngine.UI.Button>();
+            if (button != null) button.onClick.AddListener(action);
+        }
+
         private void OnDisable()
         {
             if (fleetStore != null) fleetStore.OnFleetChanged -= MarkDirty;
@@ -141,7 +201,7 @@ namespace VResQ.SwarmCommandCenter
 
         private void Update()
         {
-            if (_dirty && Time.realtimeSinceStartup - _lastRenderTime >= (1f / Mathf.Max(1f, uiRefreshHz)))
+            if ((_dirty || apiClient != null) && Time.realtimeSinceStartup - _lastRenderTime >= (1f / Mathf.Max(1f, uiRefreshHz)))
             {
                 _dirty = false;
                 _lastRenderTime = Time.realtimeSinceStartup;
@@ -152,6 +212,8 @@ namespace VResQ.SwarmCommandCenter
         public void SelectSection(CommandCenterSection section)
         {
             activeSection = section;
+            var scroll = mainContentText != null ? mainContentText.GetComponentInParent<UnityEngine.UI.ScrollRect>() : null;
+            if (scroll != null) scroll.verticalNormalizedPosition = 1;
             // Opening an information panel NEVER acquires drive authority
             MarkDirty();
         }
@@ -194,7 +256,7 @@ namespace VResQ.SwarmCommandCenter
 
         public void RequestAllocateTasks()
         {
-            if (apiClient == null) return;
+            if (GetRequestBlock() != "") return;
             apiClient.SendAuthenticatedPost("/api/swarm/level5/allocate", new JObject
             {
                 ["algorithm"] = selectedStrategy
@@ -203,11 +265,19 @@ namespace VResQ.SwarmCommandCenter
 
         public void RequestMissionFsm(string action)
         {
-            if (apiClient == null) return;
+            if (GetRequestBlock() != "") return;
             apiClient.SendAuthenticatedPost("/api/swarm/level5/fsm", new JObject
             {
                 ["action"] = action
             });
+        }
+
+        private string GetRequestBlock()
+        {
+            if (modeManager != null && !modeManager.AllowsPhysicalTransport) return "Simulation / Replay: physical commands blocked";
+            if (apiClient == null || string.IsNullOrWhiteSpace(apiClient.coordinatorHost)) return "No coordinator selected";
+            if (!apiClient.HasRecentLevel5Status) return "Waiting for live Level 5 status";
+            return "";
         }
 
         public void TriggerEmergencyStop()
@@ -222,6 +292,12 @@ namespace VResQ.SwarmCommandCenter
 
         public void RenderCurrentSection()
         {
+            requestBlock = GetRequestBlock();
+            foreach (string name in new[] { "AllocateTasks", "PauseMission" })
+            {
+                var button = transform.Find(name)?.GetComponent<UnityEngine.UI.Button>();
+                if (button != null) button.interactable = requestBlock.Length == 0;
+            }
             if (headerStatusText != null && modeManager != null)
             {
                 int nCount = fleetStore != null ? fleetStore.NodeCount : 0;
@@ -247,7 +323,9 @@ namespace VResQ.SwarmCommandCenter
             if (ackStatusText != null && apiClient != null && apiClient.LastAck != null)
             {
                 var a = apiClient.LastAck;
-                ackStatusText.text = string.Format("LAST CMD: {0} [{1}] ({2:F1} ms) {3}", a.endpoint, a.state, a.rttMs, a.detail);
+                ackStatusText.text = requestBlock.Length > 0 && a.state == CommandAckState.Idle
+                    ? requestBlock
+                    : string.Format("LAST CMD: {0} [{1}] ({2:F1} ms) {3}", a.endpoint, a.state, a.rttMs, a.detail);
             }
 
             if (mainContentText == null) return;
@@ -256,6 +334,10 @@ namespace VResQ.SwarmCommandCenter
             switch (activeSection)
             {
                 case CommandCenterSection.CommandCenter:
+                    _sb.AppendLine("FLEET  " + (fleetStore?.NodeCount ?? 0) + " nodes");
+                    _sb.AppendLine("MISSION  " + (fleetStore?.MissionFsmState ?? "UNAVAILABLE") +
+                        "  |  " + (fleetStore?.TasksCompleted ?? 0) + "/" + (fleetStore?.TasksTotal ?? 0) + " tasks");
+                    _sb.AppendLine("COORDINATOR  " + (apiClient?.IsCoordinatorReachable == true ? "ONLINE" : "OFFLINE") + "\n");
                     BuildFleetOverview(_sb);
                     if (explainableDecisions != null) { _sb.AppendLine(); _sb.Append(explainableDecisions.BuildExplainableSummary()); }
                     break;

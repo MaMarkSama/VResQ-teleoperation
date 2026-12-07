@@ -19,7 +19,8 @@ namespace VResQ.Core
     {
         public string displayName = "NODE ZERO";
         public string roleLabel = "LEADER";
-        public string ipAddress = "172.20.10.3";
+        public string ipAddress = "";
+        public string nodeUid = "";
         public int port = 8000;
 
         [NonSerialized] public bool isOnline = false;
@@ -33,12 +34,7 @@ namespace VResQ.Core
     public class VResqProfileData
     {
         // 1. Network & Swarm Fleet
-        public RobotNodeEndpoint[] fleetNodes = new RobotNodeEndpoint[]
-        {
-            new RobotNodeEndpoint { displayName = "NODE 0", roleLabel = "COMMANDER", ipAddress = "192.168.1.138", port = 8000 },
-            new RobotNodeEndpoint { displayName = "NODE 1", roleLabel = "RELAY", ipAddress = "192.168.1.122", port = 8000 },
-            new RobotNodeEndpoint { displayName = "NODE 2", roleLabel = "SCOUT", ipAddress = "192.168.1.149", port = 8000 }
-        };
+        public RobotNodeEndpoint[] fleetNodes = Array.Empty<RobotNodeEndpoint>();
         public int defaultNodeIndex = 0;
         public bool autoFallbackToOnlineNode = true;
         public float fleetProbeIntervalSec = 2.5f;
@@ -160,16 +156,7 @@ namespace VResQ.Core
                 Debug.LogWarning($"[VResqConfig] Could not load profile: {ex.Message}");
             }
 
-            if (Profile.fleetNodes == null || Profile.fleetNodes.Length < 3 ||
-                (Profile.fleetNodes.Length > 0 && Profile.fleetNodes[0].ipAddress.StartsWith("10.66.")))
-            {
-                Profile.fleetNodes = new RobotNodeEndpoint[]
-                {
-                    new RobotNodeEndpoint { displayName = "NODE ZERO", roleLabel = "COMMANDER", ipAddress = "192.168.1.138", port = 8000 },
-                    new RobotNodeEndpoint { displayName = "NODE ONE", roleLabel = "RELAY", ipAddress = "192.168.1.122", port = 8000 },
-                    new RobotNodeEndpoint { displayName = "NODE TWO", roleLabel = "SCOUT", ipAddress = "192.168.1.149", port = 8000 }
-                };
-            }
+            if (Profile.fleetNodes == null) Profile.fleetNodes = Array.Empty<RobotNodeEndpoint>();
 
             NotifyConfigChanged();
         }

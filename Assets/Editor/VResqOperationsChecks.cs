@@ -20,11 +20,102 @@ public static class VResqOperationsChecks
     public static void Run(RescueRobotVRHUD hud)
     {
         var view = hud.GetComponent<VResqOperationsPanel>();
-        Check(view != null && view.tabs.Length == 6, "Six operations pages are wired");
+        Check(view != null && view.tabs.Length == 7 && view.commandRig != null, "Seven HUD tabs include the embedded Command Center");
         typeof(VResqOperationsPanel).GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(view, null);
         var controls = view.controlsPanel.GetComponent<VResQ.Control.VResqControlPanel>();
         typeof(VResQ.Control.VResqControlPanel).GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(controls, null);
         var hidden = view.liveSections.FirstOrDefault(section => !section.activeSelf);
+        var shell = UnityEngine.Object.FindFirstObjectByType<VResQ.SwarmCommandCenter.UnifiedOperationShellController>();
+        if (shell != null)
+        {
+            shell.legacyVrHud = hud;
+            shell.DockToOperationsHud();
+        }
+        view.tabs[6].onClick.Invoke();
+        Check(view.ActiveTab == "Command" && view.commandRig.activeInHierarchy && !view.scroll.viewport.gameObject.activeSelf,
+            "Command shares the HUD without overlapping the Operations payload");
+        var command = view.commandRig.GetComponentInChildren<VResQ.SwarmCommandCenter.SwarmCommandCenterUI>();
+        Check(command != null, "Embedded Command Center UI is active");
+        if (shell != null)
+        {
+            Check(command.apiClient == shell.apiClient && command.fleetStore == shell.fleetStore &&
+                command.modeManager == shell.modeManager, "Command and V3 share the same Fleet, API and Mode services");
+            Check(shell.layoutManager.unifiedCanvasRoot.parent == hud.transform &&
+                shell.layoutManager.unifiedCanvasRoot.localRotation == Quaternion.identity,
+                "V3 navigation moves and rotates with the same HUD");
+            shell.SelectTab(VResQ.SwarmCommandCenter.UnifiedOperationTab.Swarm);
+            Check(view.ActiveTab == "Command", "V3 Swarm opens the embedded Command page");
+            Check(shell.layoutManager.tacticalTableRoot == null || !shell.layoutManager.tacticalTableRoot.activeSelf,
+                "The tactical table does not cover the embedded controls");
+            Check(!shell.layoutManager.unifiedCanvasRoot.gameObject.activeInHierarchy,
+                "The floating V3 Canvas cannot render or capture clicks over Swarm");
+        }
+        typeof(VResQ.SwarmCommandCenter.SwarmCommandCenterUI).GetMethod("Start", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(command, null);
+        var replay = command.transform.Find("Mode_REPLAY_MODE").GetComponent<Button>();
+        replay.onClick.Invoke();
+        Check(command.modeManager.IsReadOnlyMode && !command.modeManager.AllowsPhysicalTransport, "Serialized Command Center buttons are wired on startup");
+        var ack = new VResQ.SwarmCommandCenter.CommandAckRecord();
+        VResQ.SwarmCommandCenter.VResqSwarmApiClient.ApplyCommandResponse(ack, "{\"ok\":false,\"reason\":\"blocked\"}");
+        Check(ack.state == VResQ.SwarmCommandCenter.CommandAckState.Rejected, "HTTP success with rejected body is not an accepted command");
+        command.RenderCurrentSection();
+        Check(command.mainContentText.text.Contains("FLEET") && command.mainContentText.text.Contains("MISSION"), "Command overview includes fleet and mission status");
+        Check(!command.transform.Find("AllocateTasks").GetComponent<Button>().interactable, "Replay cannot allocate tasks to a physical coordinator");
+        CaptureAndCheck(hud, "Command");
+        var commandBar = view.commandFrame.transform;
+        Check(commandBar.Find("Live") != null && commandBar.Find("Nodes") != null, "Command has Live and Nodes shortcuts beside Back");
+        commandBar.Find("Nodes").GetComponent<Button>().onClick.Invoke();
+        Check(view.ActiveTab == "Swarm" && view.swarmTools.activeInHierarchy && !view.commandRig.activeSelf,
+            "Nodes opens the discovery and connect controls without overlap");
+        view.Show("Command");
+        commandBar.Find("Live").GetComponent<Button>().onClick.Invoke();
+        Check(view.ActiveTab == "Live", "Live shortcut returns directly to the cockpit");
+        view.Show("Command");
+        view.backToOperationsButton.onClick.Invoke();
+        Check(view.ActiveTab == "Live" && !view.commandFrame.activeSelf, "Back restores the Live Operations frame");
+        if (shell != null)
+            Check(shell.layoutManager.unifiedCanvasRoot.gameObject.activeInHierarchy &&
+                !shell.layoutManager.unifiedDrawerPanel.activeSelf, "Back restores V3 navigation without reopening a floating drawer");
+        Check(!view.commandRig.activeSelf, "Leaving Command hides and deactivates the embedded rig");
+        view.Show("Protocol");
+        view.Show("Command");
+        view.Show("Command");
+        view.backToOperationsButton.onClick.Invoke();
+        Check(view.ActiveTab == "Protocol", "Repeated entry keeps the original Operations tab as the back destination");
+        if (shell != null)
+        {
+            foreach (VResQ.SwarmCommandCenter.UnifiedOperationTab tab in Enum.GetValues(typeof(VResQ.SwarmCommandCenter.UnifiedOperationTab)))
+            {
+                shell.SelectTab(tab);
+                string expected = tab.ToString() switch
+                {
+                    "Swarm" => "Command",
+                    "Live" or "Telemetry" or "Protocol" or "System" or "Controls" => tab.ToString(),
+                    _ => "Workspace"
+                };
+                Check(view.ActiveTab == expected && !shell.layoutManager.unifiedDrawerPanel.activeSelf,
+                    tab + " has a single content surface");
+            }
+            shell.SelectTab(VResQ.SwarmCommandCenter.UnifiedOperationTab.Mission);
+            shell.SelectTab(VResQ.SwarmCommandCenter.UnifiedOperationTab.Swarm);
+            view.backToOperationsButton.onClick.Invoke();
+            Check(view.ActiveTab == "Workspace" && shell.ActiveTab == VResQ.SwarmCommandCenter.UnifiedOperationTab.Mission,
+                "Command Back restores the exact workspace report");
+            shell.SelectLayout(VResQ.SwarmCommandCenter.OperationLayoutMode.HYBRID_LAYOUT);
+            Check(view.body.text.Contains("Draft Tasks") && !shell.layoutManager.unifiedDrawerPanel.activeSelf &&
+                !shell.layoutManager.tacticalTableRoot.activeSelf, "Layout change cannot reopen a floating drawer or table");
+            CaptureAndCheck(hud, "Workspace");
+            shell.ToggleTacticalMap();
+            Check(view.ActiveTab == "Table" && !view.panel.activeSelf && shell.layoutManager.tacticalTableRoot.activeSelf,
+                "Tactical map has exclusive content and no report over it");
+            shell.ToggleTacticalMap();
+            Check(view.ActiveTab == "Workspace" && !shell.layoutManager.tacticalTableRoot.activeSelf,
+                "Closing the map restores the previous workspace page");
+            shell.SelectTab(VResQ.SwarmCommandCenter.UnifiedOperationTab.Live);
+        }
+        var discovered = new List<RobotNodeEndpoint>();
+        VResqAutoDiscovery.MergeEndpoint(discovered, new DiscoveredRobot { nodeUid = "node-fixture", ipAddress = "192.0.2.17", port = 8000 });
+        VResqAutoDiscovery.MergeEndpoint(discovered, new DiscoveredRobot { nodeUid = "node-fixture", ipAddress = "192.0.2.29", port = 8000 });
+        Check(discovered.Count == 1 && discovered[0].ipAddress == "192.0.2.29", "Same node UID can change IP without duplicating the fleet entry");
         foreach (string page in new[] { "Live", "Telemetry", "Protocol", "Swarm", "System", "Controls" })
         {
             view.Show(page);
@@ -82,6 +173,20 @@ public static class VResqOperationsChecks
         CaptureAndCheck(hud, "Settings");
         hud.ToggleSettingsModal();
         SafetyChecks(hud, view);
+        var savedFrame = view.commandFrame;
+        var savedBack = view.backToOperationsButton;
+        var savedEndpoint = view.commandEndpoint;
+        view.commandFrame = null;
+        view.backToOperationsButton = null;
+        view.Show("Command");
+        Check(view.commandFrame != null && view.commandFrame != savedFrame && view.backToOperationsButton != null,
+            "A stale Scene rebuilds its missing Operations return button at runtime");
+        view.backToOperationsButton.onClick.Invoke();
+        Check(view.ActiveTab == "Live", "The recreated Operations button restores the cockpit");
+        UnityEngine.Object.DestroyImmediate(view.commandFrame);
+        view.commandFrame = savedFrame;
+        view.backToOperationsButton = savedBack;
+        view.commandEndpoint = savedEndpoint;
     }
 
     private static void SafetyChecks(RescueRobotVRHUD hud, VResqOperationsPanel view)
@@ -127,6 +232,11 @@ public static class VResqOperationsChecks
         var previous = camera.targetTexture;
         var active = RenderTexture.active;
         var capture = new Texture2D(1440, 1100, TextureFormat.RGB24, false);
+        var registered = RaycasterManager.GetRaycasters();
+        var editorRaycasters = UnityEngine.Object.FindObjectsByType<BaseRaycaster>(FindObjectsSortMode.None)
+            .Where(r => r.isActiveAndEnabled && !registered.Contains(r)).ToArray();
+        // Edit-mode checks do not invoke the runtime OnEnable registration.
+        registered.AddRange(editorRaycasters);
         try
         {
             camera.targetTexture = target;
@@ -144,7 +254,7 @@ public static class VResqOperationsChecks
                 if (modal && !button.transform.IsChildOf(hud.settingsModalRoot.transform)) continue;
                 var pointer = new PointerEventData(events) { position = RectTransformUtility.WorldToScreenPoint(camera, button.transform.position) };
                 var hits = new List<RaycastResult>();
-                hud.GetComponent<GraphicRaycaster>().Raycast(pointer, hits);
+                events.RaycastAll(pointer, hits);
                 Check(hits.Count > 0 && hits[0].gameObject.GetComponentInParent<Button>() == button,
                     page + " pointer reaches " + button.name + " (top=" + (hits.Count > 0 ? hits[0].gameObject.name : "none") + ")");
                 checkedButtons++;
@@ -153,6 +263,7 @@ public static class VResqOperationsChecks
         }
         finally
         {
+            foreach (var raycaster in editorRaycasters) registered.Remove(raycaster);
             camera.targetTexture = previous;
             RenderTexture.active = active;
             UnityEngine.Object.DestroyImmediate(capture);

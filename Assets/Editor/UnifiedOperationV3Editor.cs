@@ -304,8 +304,7 @@ public static class UnifiedOperationV3Editor
         shell.provenanceBadgeText.textWrappingMode = TextWrappingModes.NoWrap;
 
         // Global Red E-STOP button always reachable in every layout
-        var estopBtn = CreateButton(topBar.transform, "UnifiedGlobalEStop", "E-STOP", new Vector2(650f, 0f), new Vector2(140f, 52f), CommandCenterTheme.SafetyRed, 16f);
-        estopBtn.onClick.AddListener(() => safetyGuard.RequestGlobalEmergencyStop());
+        CreateButton(topBar.transform, "UnifiedGlobalEStop", "E-STOP", new Vector2(650f, 0f), new Vector2(140f, 52f), CommandCenterTheme.SafetyRed, 16f);
 
         // 6 Layout Mode Switcher buttons + Workspace Reset button along bottom row of top bar
         var layouts = (OperationLayoutMode[])Enum.GetValues(typeof(OperationLayoutMode));
@@ -313,16 +312,12 @@ public static class UnifiedOperationV3Editor
         {
             var lm = layouts[i];
             float lx = -635f + i * 130f;
-            var lb = CreateButton(topBar.transform, "Layout_" + lm, OperationLayoutManager.LayoutLabel(lm),
+            CreateButton(topBar.transform, "Layout_" + lm, OperationLayoutManager.LayoutLabel(lm),
                 new Vector2(lx, -18f), new Vector2(122f, 28f), CommandCenterTheme.BorderSlate, 12f);
-            lb.onClick.AddListener(() => shell.SelectLayout(lm));
         }
-        var resetBtn = CreateButton(topBar.transform, "Layout_Reset", "RESET", new Vector2(180f, -18f), new Vector2(82f, 28f), solidGraphite, 11f);
-        resetBtn.onClick.AddListener(() => { layoutMgr.ResetToDefaultLayout(); shell.RenderActiveTab(); });
-        var expandBtn = CreateButton(topBar.transform, "Drawer_Expand", "EXPAND", new Vector2(272f, -18f), new Vector2(88f, 28f), solidGraphite, 11f);
-        expandBtn.onClick.AddListener(() => { layoutMgr.SetDrawerExpanded(!layoutMgr.DrawerExpanded); });
-        var fullCamBtn = CreateButton(topBar.transform, "Cam_Fullscreen", "FULL CAM", new Vector2(372f, -18f), new Vector2(96f, 28f), solidGraphite, 11f);
-        fullCamBtn.onClick.AddListener(() => { layoutMgr.SetFullscreenCamera(!layoutMgr.FullscreenCamera); });
+        CreateButton(topBar.transform, "Layout_Reset", "RESET", new Vector2(180f, -18f), new Vector2(82f, 28f), solidGraphite, 11f);
+        CreateButton(topBar.transform, "Drawer_Expand", "EXPAND", new Vector2(272f, -18f), new Vector2(88f, 28f), solidGraphite, 11f);
+        CreateButton(topBar.transform, "Cam_Fullscreen", "FULL CAM", new Vector2(372f, -18f), new Vector2(96f, 28f), solidGraphite, 11f);
 
         // 2. Opaque 13-Tab Operation Navigation Strip right below top bar
         var tabBar = CreatePanel(canvasObj.transform, "UnifiedTabBar", new Vector2(0f, 326f), new Vector2(1480f, 38f), solidGraphite);
@@ -331,9 +326,8 @@ public static class UnifiedOperationV3Editor
         {
             var tb = tabs[i];
             float tx = -675f + i * 112f;
-            var btn = CreateButton(tabBar.transform, "Tab_" + tb, UnifiedOperationShellController.TabLabel(tb),
+            CreateButton(tabBar.transform, "Tab_" + tb, UnifiedOperationShellController.TabLabel(tb),
                 new Vector2(tx, 0f), new Vector2(106f, 28f), solidNavy, 12f);
-            btn.onClick.AddListener(() => shell.SelectTab(tb));
         }
 
         // 3. Opaque Centered Expandable Unified Drawer Panel (V3.1: alpha=1.0, 980px wide so left/right HUD wings stay readable)
@@ -348,6 +342,12 @@ public static class UnifiedOperationV3Editor
         drawerPanel.SetActive(false);
 
         return canvasObj;
+    }
+
+    public static void EnsureMapButton(Transform topBar)
+    {
+        if (topBar != null && topBar.Find("Tactical_Map") == null)
+            CreateButton(topBar, "Tactical_Map", "MAP", new Vector2(470f, -18f), new Vector2(86f, 28f), CommandCenterTheme.BorderSlate, 11f);
     }
 
     private static GameObject CreatePanel(Transform parent, string name, Vector2 pos, Vector2 size, Color color)

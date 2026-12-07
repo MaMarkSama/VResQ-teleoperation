@@ -342,6 +342,13 @@ public class RescueRobotVRHUD : MonoBehaviour
     {
         if (settingsModalRoot == null) return;
         bool nextState = !settingsModalRoot.activeSelf;
+        if (nextState)
+        {
+            var operations = GetComponent<VResqOperationsPanel>();
+            if (operations != null && operations.ActiveTab != "Live") return;
+            GetComponent<VResQ.HMI.VResqSpecialCommandsPanel>()?.SetDrawerOpen(false);
+            if (Application.isPlaying) _teleop?.SetDriveArmed(false);
+        }
         settingsModalRoot.SetActive(nextState);
         if (nextState) settingsModalRoot.transform.SetAsLastSibling();
         if (nextState) RefreshConfigModalText();

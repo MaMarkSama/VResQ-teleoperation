@@ -464,16 +464,6 @@ namespace VResQ.Core
                 }
             }
 
-            // Always probe known LAN & mobile-hotspot node IPs across subnet switches.
-            foreach (string knownIp in new[]
-            {
-                "192.168.1.138", "192.168.1.122", "192.168.1.149",
-                "172.20.10.4", "172.20.10.2", "172.20.10.6", "172.20.10.3"
-            })
-            {
-                candidateSet.Add(knownIp);
-            }
-
             candidateSet.Remove(currentLocalIp);
 
             List<Task> tasks = new List<Task>(candidateSet.Count);
@@ -601,16 +591,24 @@ namespace VResQ.Core
             foreach (var d in _cachedList)
             {
                 if (string.IsNullOrWhiteSpace(d.ipAddress)) continue;
-                var existing = endpoints.Find(n => n != null && n.ipAddress == d.ipAddress && n.port == d.port);
-                if (existing == null)
-                {
-                    existing = new RobotNodeEndpoint { displayName = d.nodeName, roleLabel = d.role, ipAddress = d.ipAddress, port = d.port };
-                    endpoints.Add(existing);
-                }
-                existing.isOnline = true;
+                MergeEndpoint(endpoints, d);
             }
             cfg.Profile.fleetNodes = endpoints.ToArray();
             cfg.NotifyConfigChanged();
+        }
+
+        public static void MergeEndpoint(List<RobotNodeEndpoint> endpoints, DiscoveredRobot found)
+        {
+            var existing = endpoints.Find(n => n != null &&
+                ((!string.IsNullOrEmpty(found.nodeUid) && n.nodeUid == found.nodeUid) ||
+                 (string.IsNullOrEmpty(n.nodeUid) && n.ipAddress == found.ipAddress && n.port == found.port)));
+            if (existing == null) { existing = new RobotNodeEndpoint(); endpoints.Add(existing); }
+            existing.nodeUid = found.nodeUid;
+            existing.displayName = found.nodeName;
+            existing.roleLabel = found.role;
+            existing.ipAddress = found.ipAddress;
+            existing.port = found.port;
+            existing.isOnline = true;
         }
     }
 }

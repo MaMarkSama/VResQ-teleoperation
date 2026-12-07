@@ -32,6 +32,14 @@ namespace VResQ.Core
         public TMP_Dropdown nodeSelector;
         public Button connectNodeButton, scanButton, rawButton;
         public VResqSwarmPlot swarmPlot;
+        public GameObject commandRig;
+        public GameObject commandFrame;
+        public Button backToOperationsButton;
+        public TMP_Text commandEndpoint;
+        public GameObject[] commandHiddenOverlays;
+        private readonly Dictionary<GameObject, bool> overlayVisibility = new Dictionary<GameObject, bool>();
+        private string returnTab = "Live";
+        private VResQ.SwarmCommandCenter.VResqSwarmApiClient commandApi;
         private readonly List<string> nodeHosts = new List<string>();
         private readonly List<int> nodePorts = new List<int>();
         private string nodeSignature = "";
@@ -47,7 +55,7 @@ namespace VResQ.Core
         private string source = "";
         private string failure = "";
         private readonly Dictionary<GameObject, bool> liveVisibility = new Dictionary<GameObject, bool>();
-        private readonly string[] names = { "Live", "Telemetry", "Protocol", "Swarm", "System", "Controls" };
+        private readonly string[] names = { "Live", "Telemetry", "Protocol", "Swarm", "System", "Controls", "Command" };
 
         private void Start()
         {
@@ -64,25 +72,59 @@ namespace VResQ.Core
             rawButton.onClick.AddListener(() => SetRawView(!rawView));
             connectNodeButton.onClick.AddListener(ConnectSelectedNode);
             scanButton.onClick.AddListener(() => { GetComponent<VResqAutoDiscovery>()?.RequestRescan(); nextPoll = 0; });
+            if (backToOperationsButton != null) backToOperationsButton.onClick.AddListener(ReturnToOperations);
             Show("Live");
             Debug.Log("[VRESQ_BUILD] " + BuildVersion);
         }
 
+        public void ReturnToOperations()
+        {
+            var shell = FindFirstObjectByType<VResQ.SwarmCommandCenter.UnifiedOperationShellController>();
+            if (returnTab == "Workspace" && shell != null)
+            {
+                shell.SelectTab(shell.TabBeforeSwarm);
+                return;
+            }
+            if (shell != null && shell.legacyVrHud != null && shell.legacyVrHud.gameObject == gameObject &&
+                Enum.TryParse(returnTab, out VResQ.SwarmCommandCenter.UnifiedOperationTab previous) &&
+                previous != VResQ.SwarmCommandCenter.UnifiedOperationTab.Swarm)
+                shell.SelectTab(previous);
+            else Show(returnTab);
+        }
+
         public void Show(string tab)
         {
-            if (Array.IndexOf(names, tab) < 0) return;
+            if ((Array.IndexOf(names, tab) < 0 && tab != "Workspace" && tab != "Table") ||
+                (tab == "Command" && commandRig == null)) return;
             if (tab != "Live" && Application.isPlaying) GetComponent<VResQ.Control.VResqTeleopController>()?.SetDriveArmed(false);
             generation++;
             request?.Abort();
             fetching = false;
             if (ActiveTab == "Live" && tab != "Live")
             {
+                GetComponent<VResQ.HMI.VResqSpecialCommandsPanel>()?.SetDrawerOpen(false);
+                var liveHud = GetComponent<RescueRobotVRHUD>();
+                if (liveHud != null && liveHud.settingsModalRoot != null) liveHud.settingsModalRoot.SetActive(false);
                 liveVisibility.Clear();
                 foreach (var section in liveSections)
                     if (section != null) liveVisibility[section] = section.activeSelf;
             }
+            bool wasCommand = ActiveTab == "Command";
+            bool wasLive = ActiveTab == "Live";
+            if (tab == "Command" && !wasCommand) returnTab = ActiveTab;
             ActiveTab = tab;
-            panel.SetActive(tab != "Live");
+            bool command = tab == "Command";
+            if (command) EnsureCommandFrame();
+            if (commandFrame != null) commandFrame.SetActive(command);
+            var shell = FindFirstObjectByType<VResQ.SwarmCommandCenter.UnifiedOperationShellController>();
+            if (shell != null && shell.legacyVrHud != null && shell.legacyVrHud.gameObject == gameObject)
+                shell.layoutManager?.SetWorkspacePage(command, tab == "Table");
+            if (commandRig != null)
+            {
+                if (!command) commandApi?.SetPollingEnabled(false);
+                commandRig.SetActive(command);
+            }
+            panel.SetActive(tab != "Live" && tab != "Table");
             restartXrButton.gameObject.SetActive(tab == "System");
             rawButton.gameObject.SetActive(tab == "Protocol" || tab == "Swarm");
             nodeHosts.Clear(); nodePorts.Clear(); nodeSignature = "<unloaded>";
@@ -104,11 +146,52 @@ namespace VResQ.Core
                     section.SetActive(tab == "Live" && liveVisibility[section]);
             var hud = GetComponent<RescueRobotVRHUD>();
             if (hud != null && hud.settingsModalRoot != null) hud.settingsModalRoot.SetActive(false);
+            if (!wasLive && tab == "Live")
+            {
+                foreach (var overlay in overlayVisibility)
+                    if (overlay.Key != null) overlay.Key.SetActive(overlay.Value);
+                overlayVisibility.Clear();
+            }
+            else if (wasLive && tab != "Live")
+            {
+                overlayVisibility.Clear();
+                foreach (var overlay in commandHiddenOverlays ?? Array.Empty<GameObject>())
+                {
+                    if (overlay == null) continue;
+                    overlayVisibility[overlay] = overlay.activeSelf;
+                    overlay.SetActive(false);
+                }
+            }
+            if (tab == "Workspace")
+            {
+                refreshButton.gameObject.SetActive(false);
+                exportButton.gameObject.SetActive(false);
+            }
             var activeClient = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
             if (activeClient != null) source = activeClient.robotIp + ":" + activeClient.port;
+            if (commandEndpoint != null) commandEndpoint.text = activeClient == null ? "NO NODE SELECTED" : source;
             heading.text = tab;
+            if (tab == "Swarm") heading.text = "Fleet connections";
+            heading.gameObject.SetActive(!command);
+            if (command)
+            {
+                scroll.viewport.gameObject.SetActive(false);
+                summary.gameObject.SetActive(false);
+                status.gameObject.SetActive(false);
+                foreach (var button in new[] { refreshButton, exportButton, pageUpButton, pageDownButton })
+                    button.gameObject.SetActive(false);
+                if (Application.isPlaying)
+                {
+                    var commandUi = commandRig.GetComponentInChildren<VResQ.SwarmCommandCenter.SwarmCommandCenterUI>();
+                    if (commandUi.modeManager?.CurrentMode == VResQ.SwarmCommandCenter.OperatorMode.PILOT_MODE)
+                        commandUi.modeManager.SetMode(VResQ.SwarmCommandCenter.OperatorMode.COMMANDER_MODE);
+                    SyncCommandEndpoint(activeClient);
+                }
+            }
             summary.text = "Waiting for response";
             body.text = "";
+            scroll.viewport.sizeDelta = new Vector2(scroll.viewport.sizeDelta.x, 600);
+            scroll.viewport.anchoredPosition = new Vector2(scroll.viewport.anchoredPosition.x, -100);
             LastPayload = null;
             currentValue = null;
             receivedAt = -1;
@@ -120,9 +203,71 @@ namespace VResQ.Core
                 tabs[i].image.color = names[i] == tab ? new Color(0, .45f, .4f) : new Color(.05f, .12f, .17f);
         }
 
+        private void EnsureCommandFrame()
+        {
+            if (commandFrame != null && backToOperationsButton != null) return;
+            if (commandFrame != null) commandFrame.SetActive(false);
+            var ui = commandRig.GetComponentInChildren<VResQ.SwarmCommandCenter.SwarmCommandCenterUI>(true);
+            if (ui != null)
+            {
+                ui.transform.localPosition = new Vector3(0, -27, 0);
+                ui.transform.localScale = Vector3.one * 1.09f;
+            }
+            var bar = new GameObject("Swarm_Workspace_Header", typeof(RectTransform), typeof(Image));
+            var rect = bar.GetComponent<RectTransform>();
+            rect.SetParent(panel.transform, false);
+            rect.anchoredPosition = new Vector2(0, 468);
+            rect.sizeDelta = new Vector2(1600, 68);
+            bar.GetComponent<Image>().color = new Color(.035f, .12f, .14f);
+            commandFrame = bar;
+            backToOperationsButton = VResQ.SwarmCommandCenter.SwarmCommandCenterUI.AddWorkspaceButton(rect, "< Operations", -635, 270, ReturnToOperations);
+            VResQ.SwarmCommandCenter.SwarmCommandCenterUI.AddWorkspaceLabel(rect, "COMMAND CENTER", -207, 368);
+            commandEndpoint = VResQ.SwarmCommandCenter.SwarmCommandCenterUI.AddWorkspaceLabel(rect, "NO NODE SELECTED", 520, 440);
+        }
+
+        public void OpenLiveFromCommand()
+        {
+            var shell = FindFirstObjectByType<VResQ.SwarmCommandCenter.UnifiedOperationShellController>();
+            if (shell != null && shell.legacyVrHud == GetComponent<RescueRobotVRHUD>())
+                shell.SelectTab(VResQ.SwarmCommandCenter.UnifiedOperationTab.Live);
+            else Show("Live");
+        }
+
+        public void OpenNodesFromCommand()
+        {
+            Show("Swarm");
+            GetComponent<VResqAutoDiscovery>()?.RequestRescan();
+        }
+
+        public void RenderWorkspace(string title, string content, string provenance, bool expanded)
+        {
+            if (ActiveTab != "Workspace") return;
+            heading.text = title;
+            status.text = provenance;
+            summary.gameObject.SetActive(false);
+            body.richText = false;
+            float viewportHeight = expanded ? 675 : 600;
+            var viewport = scroll.viewport;
+            viewport.sizeDelta = new Vector2(viewport.sizeDelta.x, viewportHeight);
+            viewport.anchoredPosition = new Vector2(viewport.anchoredPosition.x, -100 + (viewportHeight - 600) / 2);
+            if (body.text == content && body.rectTransform.sizeDelta.y >= viewportHeight) return;
+            body.text = content;
+            body.rectTransform.sizeDelta = new Vector2(-40, Mathf.Max(viewportHeight, body.preferredHeight + 32));
+        }
+
         private void Update()
         {
-            if (ActiveTab == "Live" || ActiveTab == "Controls") return;
+            if (ActiveTab == "Command")
+            {
+                if (UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+                {
+                    ReturnToOperations();
+                    return;
+                }
+                SyncCommandEndpoint(GetComponent<VResqClient>());
+                return;
+            }
+            if (ActiveTab == "Live" || ActiveTab == "Controls" || ActiveTab == "Workspace" || ActiveTab == "Table") return;
             var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
             if (client == null) return;
             string endpoint = client.robotIp + ":" + client.port;
@@ -132,11 +277,37 @@ namespace VResQ.Core
                 Show(ActiveTab);
             }
             status.text = $"{source}  |  {(receivedAt < 0 ? "No payload" : $"Age {Time.unscaledTime - receivedAt:F1}s")}  |  {failure}  |  Build {BuildVersion}";
+            if (ActiveTab == "Swarm") UpdateNodes(currentValue ?? new JObject());
+            if (string.IsNullOrWhiteSpace(client.robotIp))
+            {
+                status.text = "Waiting for node discovery";
+                return;
+            }
             if (!fetching && Time.unscaledTime >= nextPoll)
             {
                 nextPoll = Time.unscaledTime + 1;
                 StartCoroutine(Fetch(client.robotIp, client.port, generation));
             }
+        }
+
+        private void SyncCommandEndpoint(VResqClient client)
+        {
+            if (client == null || commandRig == null) return;
+            if (commandEndpoint != null)
+            {
+                string endpoint = string.IsNullOrWhiteSpace(client.robotIp) ? "WAITING FOR NODE DISCOVERY" : client.robotIp + ":" + client.port;
+                if (commandEndpoint.text != endpoint) commandEndpoint.text = endpoint;
+            }
+            if (commandApi == null) commandApi = commandRig.GetComponentInChildren<VResQ.SwarmCommandCenter.SwarmCommandCenterUI>()?.apiClient;
+            if (commandApi == null) return;
+            if (commandApi.coordinatorHost != client.robotIp || commandApi.coordinatorPort != client.port)
+            {
+                commandApi.SetPollingEnabled(false);
+                commandApi.fleetStore?.ClearAll();
+                commandApi.coordinatorHost = client.robotIp;
+                commandApi.coordinatorPort = client.port;
+            }
+            commandApi.SetPollingEnabled(!string.IsNullOrWhiteSpace(client.robotIp));
         }
 
         private IEnumerator Fetch(string host, int port, int currentGeneration)
@@ -243,8 +414,14 @@ namespace VResQ.Core
 
         private void UpdateNodes(JToken value)
         {
-            var nodes = value["nodes"] as JArray ?? value["discovered"] as JArray ?? new JArray();
+            var nodes = new List<JToken>(value["nodes"] as JArray ?? value["discovered"] as JArray ?? new JArray());
+            var profile = GetComponent<VResqFrameworkConfig>()?.Profile;
+            if (profile?.fleetNodes != null)
+                foreach (var endpoint in profile.fleetNodes)
+                    if (endpoint != null && endpoint.isOnline)
+                        nodes.Add(new JObject { ["ip"] = endpoint.ipAddress, ["port"] = endpoint.port, ["node_name"] = endpoint.displayName });
             var labels = new List<string>(); var hosts = new List<string>(); var ports = new List<int>();
+            var seen = new HashSet<string>();
             foreach (var node in nodes)
             {
                 if (!(node is JObject)) continue;
@@ -253,6 +430,7 @@ namespace VResQ.Core
                 int port = 8000;
                 if (node["port"] != null && !int.TryParse(node["port"].ToString(), out port)) continue;
                 if (!System.Net.IPAddress.TryParse(host, out _) || port < 1 || port > 65535) continue;
+                if (!seen.Add(host + ":" + port)) continue;
                 hosts.Add(host); ports.Add(port);
                 labels.Add(((string)node["node_name"] ?? (string)node["name"] ?? host) + "  " + host + ":" + port);
             }
@@ -273,7 +451,7 @@ namespace VResQ.Core
             if (index < 0 || index >= nodeHosts.Count) return;
             GetComponent<VResQ.Control.VResqTeleopController>()?.SetDriveArmed(false);
             GetComponent<VResqClient>().SwitchRobot(nodeHosts[index], nodePorts[index]);
-            Show("Live");
+            OpenLiveFromCommand();
         }
 
         private void RestartXr()

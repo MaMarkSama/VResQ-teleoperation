@@ -23,7 +23,7 @@ namespace VResQ.Core
 
         [Header("Target Robot Connection")]
         [Tooltip("IP Address of target robot (e.g. 192.168.1.138 / .122 / .149 or 172.20.10.4)")]
-        public string robotIp = "192.168.1.138";
+        public string robotIp = "";
 
         [Tooltip("HTTP & WebSocket Port (Default: 8000)")]
         public int port = 8000;
@@ -107,7 +107,10 @@ namespace VResQ.Core
 
         private void Start()
         {
-            SyncWithFrameworkConfig();
+            // Saved endpoints are probe candidates, not live control targets.
+            robotIp = "";
+            discovery = GetComponent<VResqAutoDiscovery>();
+            if (discovery != null) discovery.OnFleetDiscovered.AddListener(HandleDiscoveredFleet);
 
             // Immediately probe all fleet nodes in parallel and poll initial state
             _ = ProbeFleetNodesAsync(initialStartup: true);
@@ -210,12 +213,14 @@ namespace VResQ.Core
 
         private void OnDestroy()
         {
+            if (discovery != null) discovery.OnFleetDiscovered.RemoveListener(HandleDiscoveredFleet);
             Disconnect();
             if (Instance == this) Instance = null;
         }
 
         public void Connect()
         {
+            if (string.IsNullOrWhiteSpace(robotIp)) return;
             Disconnect();
             _cts = new CancellationTokenSource();
             _operatorToken = Environment.GetEnvironmentVariable("VRESQ_OPERATOR_TOKEN") ?? "";
@@ -261,18 +266,19 @@ namespace VResQ.Core
                 var endpoint = cfg.Profile.fleetNodes[index];
                 SwitchRobot(endpoint.ipAddress, endpoint.port);
             }
-            else
-            {
-                string[] fallbackIps = { "192.168.1.138", "192.168.1.122", "192.168.1.149" };
-                if (index >= 0 && index < fallbackIps.Length)
-                {
-                    activeNodeIndex = index;
-                    SwitchRobot(fallbackIps[index], 8000);
-                }
-            }
         }
 
         private bool operatorSelectedEndpoint;
+        private VResqAutoDiscovery discovery;
+        private string selectedNodeUid = "";
+
+        private void HandleDiscoveredFleet(List<DiscoveredRobot> fleet)
+        {
+            if (isConnected || string.IsNullOrEmpty(selectedNodeUid)) return;
+            var recovered = fleet.Find(n => n.nodeUid == selectedNodeUid);
+            if (recovered != null && (robotIp != recovered.ipAddress || port != recovered.port))
+                SwitchRobot(recovered.ipAddress, recovered.port);
+        }
         public void SwitchRobot(string newIp, int newPort = 8000)
         {
             if (string.IsNullOrEmpty(newIp)) return;
@@ -291,6 +297,8 @@ namespace VResQ.Core
                     }
                 }
             }
+            selectedNodeUid = cfg?.Profile.fleetNodes == null ? "" :
+                Array.Find(cfg.Profile.fleetNodes, n => n != null && n.ipAddress == newIp && n.port == newPort)?.nodeUid ?? "";
 
             bool changed = (robotIp != newIp || port != newPort);
             if (changed)
@@ -708,6 +716,7 @@ namespace VResQ.Core
 
         private async Task PollStateFallbackAsync()
         {
+            if (string.IsNullOrWhiteSpace(robotIp)) return;
             _pollingStateHttp = true;
             try
             {
@@ -803,6 +812,12 @@ namespace VResQ.Core
                                 var id = (snap.identity != null && !string.IsNullOrEmpty(snap.identity.node_name)) ? snap.identity : snap.node_info;
                                 if (id != null)
                                 {
+                                    if (!string.IsNullOrEmpty(node.nodeUid) && node.nodeUid != id.node_uid)
+                                    {
+                                        node.isOnline = false;
+                                        continue;
+                                    }
+                                    if (!string.IsNullOrEmpty(id.node_uid)) node.nodeUid = id.node_uid;
                                     node.remoteNodeName = !string.IsNullOrEmpty(id.node_name) ? id.node_name : id.name;
                                     node.remoteRole = id.role;
                                 }
@@ -828,7 +843,8 @@ namespace VResQ.Core
                 }
 
                 // Only auto-failover if not currently connected over WebSocket (prevents switching robots mid-drive)
-                if (!operatorSelectedEndpoint && !currentOnline && !isConnected && (cfg.Profile.autoFallbackToOnlineNode || initialStartup))
+                if (!currentOnline && !isConnected && !operatorSelectedEndpoint && string.IsNullOrEmpty(robotIp) &&
+                    (connectOnStart || initialStartup))
                 {
                     int bestIdx = -1;
                     for (int i = 0; i < nodes.Length; i++)
@@ -866,6 +882,7 @@ namespace VResQ.Core
 
         private async Task PollSwarmPeersAsync()
         {
+            if (string.IsNullOrWhiteSpace(robotIp)) return;
             try
             {
                 string url = $"http://{robotIp}:{port}/api/swarm";

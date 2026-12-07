@@ -355,24 +355,21 @@ public static class SwarmCommandCenterEditor
         {
             var m = modes[i];
             float mx = 155f + i * 116f;
-            var mBtn = CreateButton(canvasObj.transform, "Mode_" + m, modeLabels[i],
+            CreateButton(canvasObj.transform, "Mode_" + m, modeLabels[i],
                 new Vector2(mx, 325f), new Vector2(110f, 38f), CommandCenterTheme.BorderSlate, 13f);
-            mBtn.onClick.AddListener(() => modeManager.SetMode(m));
         }
 
         // Persistent Global Red E-Stop Button
-        var estopBtn = CreateButton(canvasObj.transform, "GlobalEStopButton", "GLOBAL E-STOP",
+        CreateButton(canvasObj.transform, "GlobalEStopButton", "COORDINATOR E-STOP",
             new Vector2(560f, 375f), new Vector2(240f, 42f), CommandCenterTheme.SafetyRed, 16f);
-        estopBtn.onClick.AddListener(() => safetyGuard.RequestGlobalEmergencyStop());
 
         // Left Navigation Rail (12 Primary Sections; all 21 V2 sections accessible via UI controller)
         for (int i = 0; i < 12; i++)
         {
             var sec = (CommandCenterSection)i;
             float y = 260f - i * 48f;
-            var btn = CreateButton(canvasObj.transform, "Nav_" + sec, CommandCenterTheme.SectionLabel(sec),
+            CreateButton(canvasObj.transform, "Nav_" + sec, CommandCenterTheme.SectionLabel(sec),
                 new Vector2(-560f, y), new Vector2(260f, 40f), CommandCenterTheme.BgGraphite, 15f);
-            btn.onClick.AddListener(() => ui.SelectSection(sec));
         }
 
         // Main Content Area
@@ -384,6 +381,27 @@ public static class SwarmCommandCenterEditor
             new Vector2(140f, -10f), new Vector2(1060f, 460f), 18, CommandCenterTheme.TextPrimary,
             "Awaiting telemetry or simulation scenario...");
         ui.mainContentText.alignment = TextAlignmentOptions.TopLeft;
+        var content = ui.mainContentText.rectTransform;
+        var viewport = new GameObject("CommandReportScroll", typeof(RectTransform), typeof(Image), typeof(RectMask2D), typeof(ScrollRect));
+        var rect = viewport.GetComponent<RectTransform>();
+        rect.SetParent(canvasObj.transform, false);
+        rect.anchoredPosition = content.anchoredPosition;
+        rect.sizeDelta = content.sizeDelta;
+        viewport.GetComponent<Image>().color = CommandCenterTheme.BgGraphite;
+        content.SetParent(rect, false);
+        content.anchorMin = new Vector2(0, 1);
+        content.anchorMax = Vector2.one;
+        content.pivot = new Vector2(.5f, 1);
+        content.anchoredPosition = Vector2.zero;
+        content.sizeDelta = new Vector2(-28, 460);
+        content.gameObject.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        var reportScroll = viewport.GetComponent<ScrollRect>();
+        reportScroll.viewport = rect;
+        reportScroll.content = content;
+        reportScroll.horizontal = false;
+        reportScroll.movementType = ScrollRect.MovementType.Clamped;
+        CreateButton(canvasObj.transform, "AllocateTasks", "Allocate tasks", new Vector2(-105, -280), new Vector2(190, 42), CommandCenterTheme.BorderSlate);
+        CreateButton(canvasObj.transform, "PauseMission", "Pause mission", new Vector2(105, -280), new Vector2(190, 42), CommandCenterTheme.BorderSlate);
 
         // Bottom ACK / Authority Footer
         ui.ackStatusText = CreateText(canvasObj.transform, "AckStatus",
@@ -405,6 +423,8 @@ public static class SwarmCommandCenterEditor
         tmp.fontSize = fontSize;
         tmp.color = color;
         tmp.alignment = TextAlignmentOptions.MidlineLeft;
+        tmp.raycastTarget = false;
+        tmp.overflowMode = TextOverflowModes.Ellipsis;
         return tmp;
     }
 

@@ -184,10 +184,35 @@ namespace VResQ.SwarmCommandCenter
             catch { return false; }
         }
 
+        private bool embeddedCommandVisible;
+        private bool routedWorkspace;
+        private bool tablePage;
+
+        public void SetWorkspaceBaseScale(Vector3 scale)
+        {
+            _baseCanvasScale = scale;
+            ApplyVisualState();
+        }
+
+        public void SetEmbeddedCommandVisible(bool visible)
+        {
+            if (embeddedCommandVisible == visible) return;
+            embeddedCommandVisible = visible;
+            ApplyVisualState();
+        }
+
+        public void SetWorkspacePage(bool command, bool map)
+        {
+            routedWorkspace = true;
+            embeddedCommandVisible = command;
+            tablePage = map;
+            ApplyVisualState();
+        }
+
         private void ApplyVisualState()
         {
-            bool showDrawer = !fullscreenCamera && (currentLayout != OperationLayoutMode.PILOT_LAYOUT || drawerExpanded);
-            bool showTable = !fullscreenCamera && (
+            bool showDrawer = !routedWorkspace && !embeddedCommandVisible && !fullscreenCamera && (currentLayout != OperationLayoutMode.PILOT_LAYOUT || drawerExpanded);
+            bool showTable = routedWorkspace ? tablePage : !embeddedCommandVisible && !fullscreenCamera && (
                 currentLayout == OperationLayoutMode.COMMANDER_LAYOUT ||
                 currentLayout == OperationLayoutMode.HYBRID_LAYOUT ||
                 currentLayout == OperationLayoutMode.RESEARCH_LAYOUT ||
@@ -207,7 +232,10 @@ namespace VResQ.SwarmCommandCenter
             }
 
             if (unifiedCanvasRoot != null)
+            {
                 unifiedCanvasRoot.localScale = _baseCanvasScale * hudScale;
+                unifiedCanvasRoot.gameObject.SetActive(!embeddedCommandVisible);
+            }
 
             if (tacticalTableRoot != null)
                 tacticalTableRoot.SetActive(showTable);
@@ -223,7 +251,7 @@ namespace VResQ.SwarmCommandCenter
             if (optionalSidebarPanels != null)
             {
                 foreach (var p in optionalSidebarPanels)
-                    if (p != null) p.SetActive(!sidebarsCollapsed && !fullscreenCamera);
+                    if (p != null) p.SetActive(!embeddedCommandVisible && !sidebarsCollapsed && !fullscreenCamera);
             }
         }
 
