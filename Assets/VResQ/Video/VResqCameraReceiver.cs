@@ -69,6 +69,7 @@ namespace VResQ.Video
 
         private string _preferredIp = "";
         private int _preferredPort = 8000;
+        private int _streamRegistryGeneration = 0;
         private bool _automaticCameraSelection = true;
         public bool AutomaticCameraSelection => _automaticCameraSelection;
 
@@ -241,6 +242,21 @@ namespace VResQ.Video
                         metadata.source_session_id == DisplayedMetadata.source_session_id &&
                         metadata.sequence <= DisplayedMetadata.sequence)
                         throw new FormatException("Duplicate or out-of-order camera frame");
+
+                    // Phase P1: Source fencing for live streams against canonical node registry generation & identity
+                    if (!string.IsNullOrEmpty(sourceIp) && _streamRegistryGeneration > 0 &&
+                        _automaticCameraSelection && !string.IsNullOrEmpty(VResqNodeRegistry.Shared.ViewNodeUid))
+                    {
+                        string frameUid = metadata != null && metadata.telemetry != null && metadata.telemetry.identity != null
+                            ? (!string.IsNullOrEmpty(metadata.telemetry.identity.node_uid) ? metadata.telemetry.identity.node_uid : metadata.telemetry.identity.uid)
+                            : null;
+                        if (!VResqNodeRegistry.Shared.AcceptIncomingSource(
+                                sourceIp, _preferredPort, frameUid, _streamRegistryGeneration,
+                                VResqNodeRegistry.NowRealtime(), out string fenceReason))
+                        {
+                            throw new FormatException("Fenced camera frame (" + fenceReason + ")");
+                        }
+                    }
                 }
                 catch (Exception error)
                 {
@@ -293,6 +309,7 @@ namespace VResQ.Video
         {
             StopStream();
             if (string.IsNullOrWhiteSpace(_preferredIp)) return;
+            _streamRegistryGeneration = VResqNodeRegistry.Shared.ActiveEndpointGeneration;
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
             isStreaming = true;
@@ -306,6 +323,7 @@ namespace VResQ.Video
         public void StopStream()
         {
             isStreaming = false;
+            _streamRegistryGeneration = 0;
             var oldCts = _cts;
             _cts = null;
             if (oldCts != null)

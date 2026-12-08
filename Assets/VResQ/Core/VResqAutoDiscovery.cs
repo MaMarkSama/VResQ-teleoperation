@@ -92,7 +92,7 @@ namespace VResQ.Core
             }
             Instance = this;
 
-            _probeHttpClient = new HttpClient { Timeout = TimeSpan.FromMilliseconds(750) };
+            _probeHttpClient = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromMilliseconds(750) };
         }
 
         private void OnEnable()
@@ -165,10 +165,13 @@ namespace VResQ.Core
                 _networkChangedPending = false;
                 Debug.Log("[VResQ-Discovery] Network address change detected! Re-scanning network...");
                 DetectLocalNetwork();
+                VResqNodeRegistry.Shared.MarkAllOffline("network_address_changed");
                 _discoveredNodes.Clear();
                 _cachedList.Clear();
                 changed = true;
             }
+
+            VResqNodeRegistry.Shared.EvaluateFreshness(VResqNodeRegistry.NowRealtime());
 
             foreach (var kvp in _discoveredNodes)
             {
@@ -573,6 +576,27 @@ namespace VResQ.Core
 
             string key = !string.IsNullOrEmpty(node.nodeUid) ? node.nodeUid : node.ipAddress;
             node.lastSeenTime = GetNowSeconds();
+
+            if (!string.IsNullOrWhiteSpace(node.nodeUid))
+            {
+                bool accepted = VResqNodeRegistry.Shared.ReportDiscovery(
+                    node.nodeUid,
+                    node.nodeName,
+                    node.robotId,
+                    0,
+                    node.role,
+                    node.ipAddress,
+                    node.port > 0 ? node.port : 8000,
+                    node.discoveryMethod,
+                    VResqNodeRegistry.NowRealtime());
+
+                if (!accepted)
+                {
+                    Debug.LogWarning($"[VResQ Discovery] Duplicate UID conflict on {node.nodeUid} from {node.ipAddress}:{node.port} — blocking silent endpoint merge.");
+                    return;
+                }
+            }
+
             _discoveredNodes[key] = node;
         }
 
@@ -599,6 +623,13 @@ namespace VResQ.Core
 
         public static void MergeEndpoint(List<RobotNodeEndpoint> endpoints, DiscoveredRobot found)
         {
+            if (endpoints == null || found == null || string.IsNullOrWhiteSpace(found.ipAddress)) return;
+            var regEntry = !string.IsNullOrWhiteSpace(found.nodeUid) ? VResqNodeRegistry.Shared.GetNode(found.nodeUid) : null;
+            if (regEntry != null && regEntry.hasDuplicateUidConflict)
+            {
+                // Phase P1: Never silently overwrite an endpoint during an active duplicate-UID conflict.
+                return;
+            }
             var existing = endpoints.Find(n => n != null &&
                 ((!string.IsNullOrEmpty(found.nodeUid) && n.nodeUid == found.nodeUid) ||
                  (string.IsNullOrEmpty(n.nodeUid) && n.ipAddress == found.ipAddress && n.port == found.port)));

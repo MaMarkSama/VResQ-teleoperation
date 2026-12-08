@@ -48,6 +48,12 @@ namespace VResQ.Core
             Title(output, "DASHBOARD / CAMERA");
             foreach (var pair in new[] { ("Uptime (s)", "dashboard.uptime_s"), ("WebSockets active", "dashboard.ws_active"), ("WS messages", "dashboard.ws_messages"), ("Camera device", "camera.device"), ("Camera error", "camera.error") }) Row(output, pair.Item1, payload, pair.Item2);
             Row(output, "Last link error", root, "link.last_error");
+            Title(output, "GAS SENSORS (MQ-2 / MQ-135 — UNCERTIFIED QUALITATIVE)");
+            Row(output, "MQ-2 present", payload, "state.telemetry.gas_raw.mq2_present");
+            Row(output, "MQ-2 raw ADC", payload, "state.telemetry.gas_raw.mq2_raw");
+            Row(output, "MQ-135 present", payload, "state.telemetry.gas_raw.mq135_present");
+            Row(output, "MQ-135 raw ADC", payload, "state.telemetry.gas_raw.mq135_raw");
+            Row(output, "Certified gas instrument", payload, "state.telemetry.gas_raw.certified_gas_measurement");
             return output.ToString();
         }
 

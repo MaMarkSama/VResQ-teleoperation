@@ -6,7 +6,7 @@ using VResQ.Video;
 
 namespace VResQ.Core
 {
-    public enum QuestButtonAction { None, HeadsetView, NextCamera, OperatorMenu, CenterServo, NextRobot, Protocol, Swarm, Horn, SpecialOps, ArmToggle }
+    public enum QuestButtonAction { None, HeadsetView, NextCamera, OperatorMenu, CenterServo, NextRobot, Protocol, Swarm, Horn, SpecialOps, ArmToggle, WebControlDeck }
 }
 
 namespace VResQ.Control
@@ -101,6 +101,10 @@ namespace VResQ.Control
                 case QuestButtonAction.Swarm: view?.Show("Swarm"); break;
                 case QuestButtonAction.SpecialOps: GetComponent<VResQ.HMI.VResqSpecialCommandsPanel>()?.ToggleDrawer(); break;
                 case QuestButtonAction.ArmToggle: if (teleop != null) teleop.SetDriveArmed(!teleop.DriveArmed); break;
+                case QuestButtonAction.WebControlDeck:
+                    var deck = GetComponent<VResQ.HMI.VResqWebControlDeck>() ?? gameObject.AddComponent<VResQ.HMI.VResqWebControlDeck>();
+                    deck.Toggle();
+                    break;
             }
         }
 

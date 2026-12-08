@@ -117,6 +117,9 @@ namespace VResQ.HMI
                 switch (key)
                 {
                     case "OPS_CLOSE": b.onClick.AddListener(() => SetDrawerOpen(false)); break;
+                    case "OPS_REQ_CONTROL": b.onClick.AddListener(OnRequestControlLease); break;
+                    case "OPS_REL_CONTROL": b.onClick.AddListener(OnReleaseControlLease); break;
+                    case "OPS_WEB_DECK": b.onClick.AddListener(OnToggleWebControlDeck); break;
                     case "OPS_ARM": b.onClick.AddListener(() => SetDriveArmedWithFeedback(true)); break;
                     case "OPS_DISARM": b.onClick.AddListener(() => SetDriveArmedWithFeedback(false)); break;
                     case "OPS_RESET_ESTOP": b.onClick.AddListener(OnResetEstop); break;
@@ -131,6 +134,11 @@ namespace VResQ.HMI
                     case "OPS_ACT_APPROACH": b.onClick.AddListener(() => TriggerSpecialAction("approach", "APPROACH")); break;
                     case "OPS_ACT_BACKOUT": b.onClick.AddListener(() => TriggerSpecialAction("backout", "BACK OUT")); break;
                     case "OPS_ACT_RTH": b.onClick.AddListener(() => TriggerSpecialAction("return_home", "RETURN HOME")); break;
+                    case "OPS_ACT_WIGGLE": b.onClick.AddListener(() => TriggerSpecialAction("wiggle", "WIGGLE")); break;
+                    case "OPS_ACT_TURN_L": b.onClick.AddListener(() => TriggerSpecialAction("turn_left", "TURN LEFT")); break;
+                    case "OPS_ACT_TURN_R": b.onClick.AddListener(() => TriggerSpecialAction("turn_right", "TURN RIGHT")); break;
+                    case "OPS_ACT_CLEAR_PATH": b.onClick.AddListener(() => TriggerSpecialAction("clear_path", "CLEAR PATH")); break;
+                    case "OPS_ACT_CANCEL": b.onClick.AddListener(() => TriggerSpecialAction("cancel", "CANCEL")); break;
                     case "OPS_ACT_SAFESTOP": b.onClick.AddListener(OnSafeStop); break;
 
                     case "OPS_CAM_LEFT": b.onClick.AddListener(() => SetGimbalPreset(35, "LEFT 35 deg")); break;
@@ -138,8 +146,13 @@ namespace VResQ.HMI
                     case "OPS_CAM_RIGHT": b.onClick.AddListener(() => SetGimbalPreset(145, "RIGHT 145 deg")); break;
                     case "OPS_HORN_PULSE": b.onClick.AddListener(OnHornPulse); break;
                     case "OPS_OLED_NEXT": b.onClick.AddListener(OnOledNext); break;
+                    case "OPS_OLED_FX": b.onClick.AddListener(OnOledFxNext); break;
+                    case "OPS_OLED_AUTO": b.onClick.AddListener(OnOledAutoToggle); break;
                     case "OPS_AI_TOGGLE": b.onClick.AddListener(OnToggleAi); break;
-                    case "OPS_MOTOR_TEST": b.onClick.AddListener(OnMotorPulseTest); break;
+                    case "OPS_AI_SNAP": b.onClick.AddListener(OnAiSnapshot); break;
+                    case "OPS_MOTOR_LEFT": b.onClick.AddListener(() => OnMotorPulsePattern("left")); break;
+                    case "OPS_MOTOR_RIGHT": b.onClick.AddListener(() => OnMotorPulsePattern("right")); break;
+                    case "OPS_MOTOR_TEST": b.onClick.AddListener(() => OnMotorPulsePattern("both")); break;
 
                     case "OPS_FORM_RELAY": b.onClick.AddListener(() => SetSwarmFormation("relay_chain")); break;
                     case "OPS_FORM_WEDGE": b.onClick.AddListener(() => SetSwarmFormation("wedge")); break;
@@ -232,8 +245,11 @@ namespace VResQ.HMI
                 string ack = client != null ? client.LastCommandAck : "--";
                 int servo = teleop != null ? teleop.currentServoDeg : 90;
                 int spd = teleop != null ? Mathf.RoundToInt(teleop.speedScale * 100f) : 75;
+                string leaseTag = client != null && !string.IsNullOrEmpty(client.ControlNodeUid)
+                    ? "LEASE HELD"
+                    : (client != null && client.ControlLeaseRequested ? "LEASE REQ" : "VIEW ONLY");
                 liveStatusBanner.text =
-                    $"TARGET: {target}  |  DRIVE: {(armed ? "ARMED" : "DISARMED")}  |  AUTH: {(auth ? "OK" : "WAIT")}  |  ESTOP: {(estop ? "YES" : "NO")}  |  SERVO: {servo} deg  |  SPEED: {spd}%\n" +
+                    $"TARGET: {target}  |  {leaseTag}  |  DRIVE: {(armed ? "ARMED" : "DISARMED")}  |  AUTH: {(auth ? "OK" : "WAIT")}  |  ESTOP: {(estop ? "YES" : "NO")}  |  SERVO: {servo} deg  |  SPEED: {spd}%\n" +
                     $"LAST ACK: {ack}";
             }
             if (drawerHandStatusText != null && hands != null)
@@ -380,20 +396,75 @@ namespace VResQ.HMI
             VResqHMIFeedback.Instance?.ShowToast("OLED DISPLAY PAGE", "Cycled onboard ESP32 OLED telemetry screen", new Color(0f, 0.92f, 1f), 1.8f);
         }
 
+        private void OnOledFxNext()
+        {
+            var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
+            if (client == null) return;
+            int page = client.LatestState != null ? client.LatestState.oled_page : 0;
+            int nextFx = ((client.LatestState != null ? client.LatestState.oled_fx : 0) + 1) % 4;
+            client.SendOledCommand(page, nextFx, null);
+            VResqHMIFeedback.Instance?.ShowToast($"OLED FX #{nextFx}", "Updated OLED visual style", new Color(0f, 0.92f, 1f), 1.8f);
+        }
+
+        private void OnOledAutoToggle()
+        {
+            var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
+            if (client == null) return;
+            int page = client.LatestState != null ? client.LatestState.oled_page : 0;
+            bool nextAuto = !(client.LatestState != null && client.LatestState.oled_auto);
+            client.SendOledCommand(page, -1, nextAuto);
+            VResqHMIFeedback.Instance?.ShowToast(nextAuto ? "OLED AUTO SHOW: ON" : "OLED AUTO SHOW: OFF", "Updated ESP32 OLED auto cycle", new Color(0f, 0.92f, 1f), 1.8f);
+        }
+
         private void OnToggleAi()
         {
             _aiEnabled = !_aiEnabled;
             var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
-            client?.SendAiConfigCommand(_aiEnabled);
+            client?.SendAiConfigCommand(_aiEnabled, _aiEnabled ? "jetson" : "off", -1f);
             VResqHMIFeedback.Instance?.ShowToast(_aiEnabled ? "AI DETECTOR ENABLED" : "AI DETECTOR PAUSED", "Sent /api/ai/config to active board", new Color(0.1f, 1f, 0.55f), 2.0f);
             RefreshVisualStates();
         }
 
-        private void OnMotorPulseTest()
+        private void OnAiSnapshot()
         {
             var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
-            client?.SendMotorTestCommand("both", 150, 0.30f);
-            VResqHMIFeedback.Instance?.ShowToast("MOTOR PULSE TEST", "Sent short dual-track pulse check (PWM 150 / 0.30s)", new Color(1f, 0.78f, 0.18f), 2.5f);
+            client?.SendAiSnapshotCommand();
+            VResqHMIFeedback.Instance?.ShowToast("FORENSIC EVIDENCE SNAPSHOT", "Requested /api/ai/snapshot on active robot", new Color(1f, 0.78f, 0.18f), 2.2f);
+        }
+
+        private void OnRequestControlLease()
+        {
+            var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
+            if (client == null) return;
+            bool ok = client.RequestControlLease();
+            VResqHMIFeedback.Instance?.ShowToast(ok ? "CONTROL LEASE REQUESTED" : "CONTROL LEASE BLOCKED", client.LastCommandStatus,
+                ok ? new Color(0.1f, 1f, 0.55f) : new Color(1f, 0.35f, 0.30f), 2.5f);
+            RefreshVisualStates();
+        }
+
+        private void OnReleaseControlLease()
+        {
+            var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
+            client?.ReleaseControlLease();
+            VResqHMIFeedback.Instance?.ShowToast("READ-ONLY VIEW", "Control lease released — viewing safely without motion authority", new Color(0f, 0.92f, 1f), 2.2f);
+            RefreshVisualStates();
+        }
+
+        private void OnToggleWebControlDeck()
+        {
+            SetDrawerOpen(false);
+            var deck = GetComponent<VResqWebControlDeck>() ?? gameObject.AddComponent<VResqWebControlDeck>();
+            deck.Toggle();
+        }
+
+        private void OnMotorPulseTest() => OnMotorPulsePattern("both");
+
+        private void OnMotorPulsePattern(string pattern)
+        {
+            var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
+            if (client == null) return;
+            client.SendMotorTestCommand(pattern, 150, 0.30f);
+            VResqHMIFeedback.Instance?.ShowToast($"MOTOR TEST ({pattern.ToUpperInvariant()})", client.LastCommandStatus, new Color(1f, 0.78f, 0.18f), 2.5f);
         }
 
         private void SetSwarmFormation(string formation)

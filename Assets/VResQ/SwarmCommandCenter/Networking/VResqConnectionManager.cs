@@ -117,6 +117,7 @@ namespace VResQ.SwarmCommandCenter.Networking
         {
             if (currentMode == ConnectionMode.OFFLINE_SIMULATION || currentMode == ConnectionMode.READ_ONLY_REPLAY)
                 return;
+            VResqNodeRegistry.Shared.MarkAllOffline("interface_changed:" + sig);
             InvalidateActiveControlLease("Network interface changed (" + sig + ")");
             SetState(ConnectionState.RECONNECTING);
         }
@@ -188,12 +189,34 @@ namespace VResQ.SwarmCommandCenter.Networking
                 }
             }
 
+            // Phase P1: Block connection if canonical registry flagged a duplicate-UID conflict
+            if (!string.IsNullOrEmpty(expectedNodeUid))
+            {
+                var regNode = VResqNodeRegistry.Shared.GetNode(expectedNodeUid);
+                if (regNode != null && regNode.hasDuplicateUidConflict)
+                {
+                    SetState(ConnectionState.QUARANTINED);
+                    error = "Duplicate UID conflict on " + expectedNodeUid + " (" + regNode.conflictReason + "); resolve conflict before connecting.";
+                    return false;
+                }
+            }
+
             // Changing endpoints ALWAYS invalidates active control leases
             InvalidateActiveControlLease("Endpoint changed to " + uri.Host + ":" + uri.Port);
             activeEndpointUrl = uri.GetLeftPart(UriPartial.Authority);
             currentMode = isRemoteVpn ? ConnectionMode.REMOTE_VPN : ConnectionMode.MANUAL_ENDPOINT;
 
             int resolvedPort = uri.IsDefaultPort ? (uri.Scheme == "https" ? 443 : 8000) : uri.Port;
+            if (!string.IsNullOrEmpty(expectedNodeUid))
+            {
+                if (VResqNodeRegistry.Shared.GetNode(expectedNodeUid) == null)
+                {
+                    VResqNodeRegistry.Shared.ReportDiscovery(
+                        expectedNodeUid, expectedNodeUid, -1, 0, "", uri.Host, resolvedPort,
+                        isRemoteVpn ? "remote_vpn" : "manual_endpoint", VResqNodeRegistry.NowRealtime(), uri.Scheme);
+                }
+                VResqNodeRegistry.Shared.SelectViewNode(expectedNodeUid, out _, out _);
+            }
             PropagateEndpointToAllClients(uri.Host, resolvedPort, activeEndpointUrl);
 
             SetState(ConnectionState.AUTHENTICATING);
@@ -254,6 +277,8 @@ namespace VResQ.SwarmCommandCenter.Networking
 
         public void HandleDisconnect(string reason)
         {
+            if (!string.IsNullOrEmpty(VResqNodeRegistry.Shared.ViewNodeUid))
+                VResqNodeRegistry.Shared.MarkNodeDisconnected(VResqNodeRegistry.Shared.ViewNodeUid, reason);
             InvalidateActiveControlLease("Disconnected: " + reason);
             SetState(RetryAttempt < maxRetries ? ConnectionState.RECONNECTING : ConnectionState.DISCONNECTED);
         }
@@ -264,6 +289,7 @@ namespace VResQ.SwarmCommandCenter.Networking
         {
             if (ActiveControlLeaseValid) LeaseInvalidationCount++;
             ActiveControlLeaseValid = false;
+            VResqNodeRegistry.Shared.RevokeControlLease(reason);
             OnControlLeaseInvalidated?.Invoke(reason);
         }
 

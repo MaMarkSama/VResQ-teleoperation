@@ -101,6 +101,7 @@ public class RescueRobotVRHUD : MonoBehaviour
 
     private float _missionElapsedSec = 0f;
     private int _selectedOledPage = 0;
+    private float _nextGasAlertAt = 0f;
     private VResqTeleopController _teleop;
     private VResqCameraReceiver _cameraReceiver;
     private VResqFrameworkConfig _config;
@@ -125,6 +126,9 @@ public class RescueRobotVRHUD : MonoBehaviour
 
         surroundDisplay = GetComponent<VResqSurroundDisplay>();
         if (surroundDisplay == null) surroundDisplay = gameObject.AddComponent<VResqSurroundDisplay>();
+
+        if (GetComponent<VResQ.HMI.VResqWebControlDeck>() == null)
+            gameObject.AddComponent<VResQ.HMI.VResqWebControlDeck>();
 
         if (_cameraReceiver != null && centerVideoScreen != null)
         {
@@ -614,7 +618,8 @@ public class RescueRobotVRHUD : MonoBehaviour
         var id = (s.identity != null && !string.IsNullOrEmpty(s.identity.node_name)) ? s.identity : s.node_info;
         string rName = id != null && !string.IsNullOrEmpty(id.node_name) ? id.node_name : "vresq-node-zero";
         string role = id != null && !string.IsNullOrEmpty(id.role) ? id.role : "t2-dashboard";
-        string curIp = VResqClient.Instance != null ? VResqClient.Instance.robotIp : "172.20.10.4";
+        string curIp = VResqClient.Instance != null && !string.IsNullOrEmpty(VResqClient.Instance.robotIp)
+            ? VResqClient.Instance.robotIp : "--";
 
         if (robotIdText != null)
         {
@@ -879,6 +884,13 @@ public class RescueRobotVRHUD : MonoBehaviour
         float dewPoint = t.temp_c - ((100f - Mathf.Max(1f, t.humidity)) / 5f);
         float maxTilt = Mathf.Max(Mathf.Abs(pitch), Mathf.Abs(roll));
         string terrainGrade = maxTilt > 20f ? "<color=#FF5566>GRADE C (ลาดชันสูง)</color>" : (maxTilt > 10f ? "<color=#FFD166>GRADE B (เอียงเล็กน้อย)</color>" : "<color=#00FF88>GRADE A (พื้นเรียบ ปลอดภัย)</color>");
+        string gasLine = FormatGasSummary(observedState, compact: hudDensity == HudDensityMode.Streamlined, out bool gasHighAnomaly);
+        if (gasHighAnomaly && Application.isPlaying && Time.unscaledTime >= _nextGasAlertAt)
+        {
+            _nextGasAlertAt = Time.unscaledTime + 5.0f;
+            VResQ.HMI.VResqHMIFeedback.Instance?.PlayWarningPulse();
+            VResQ.HMI.VResqHMIFeedback.Instance?.ShowToast("GAS ANOMALY (MQ-2 / MQ-135)", "Uncertified qualitative alert — inspect hazard telemetry", new Color(1f, 0.25f, 0.25f), 3.5f);
+        }
 
         if (hardwareHealthText != null)
         {
@@ -886,18 +898,82 @@ public class RescueRobotVRHUD : MonoBehaviour
             {
                 hardwareHealthText.text =
                     $"<b>BACKEND ANALYTICS SCORE:</b> <size=18><color=#00FF88>{assessmentScore}</color></size>\n" +
-                    $"<b>สภาพพื้นผิว:</b> <color=#00F0FF>{tractionStr}</color>   •   <b>ความชัน:</b> {terrainGrade}";
+                    $"<b>สภาพพื้นผิว:</b> <color=#00F0FF>{tractionStr}</color>   •   <b>ความชัน:</b> {terrainGrade}\n" +
+                    $"<b>แก๊ส/อากาศ:</b> {gasLine}";
             }
             else
             {
                 hardwareHealthText.text =
                     $"<b>BACKEND ANALYTICS SCORE: <color=#00FF88>{assessmentScore}</color></b>\n" +
-                    $"• <b>การยึดเกาะ/ล้อขับ:</b> <color=#00FF88>{tractionStr}</color>\n" +
-                    $"• <b>สภาพโพรงอากาศ:</b> STABLE ATMOSPHERE   |   <b>จุดน้ำค้าง:</b> DP {dewPoint:F1}°C\n" +
-                    $"• <b>ความลาดชัน:</b> {terrainGrade}\n" +
-                    $"• <b>AI Field Assessment:</b> โหนด {rName} ออนไลน์ (AI {totalDet} เหตุการณ์, กล้อง Servo {sDeg}°)";
+                    $"• <b>การยึดเกาะ/ล้อขับ:</b> <color=#00FF88>{tractionStr}</color>   |   <b>ความลาดชัน:</b> {terrainGrade}\n" +
+                    $"• <b>แก๊ส/อากาศ (Uncertified):</b> {gasLine}\n" +
+                    $"• <b>จุดน้ำค้าง:</b> DP {dewPoint:F1}°C   |   <b>AI Field:</b> {rName} ({totalDet} DET, Servo {sDeg}°)";
             }
         }
+    }
+
+    /// <summary>
+    /// Formats MQ-2 & MQ-135 qualitative gas telemetry from backend analytics/gas_raw.
+    /// Explicitly reports NOT INSTALLED / WARMING UP / CALIBRATING / NOMINAL / ELEVATED / HIGH ANOMALY
+    /// and never fabricates certified ppm values when hardware is absent.
+    /// </summary>
+    public static string FormatGasSummary(RobotStateSnapshot s, bool compact, out bool highAnomaly)
+    {
+        highAnomaly = false;
+        if (s == null) return "<color=#70889B>MQ2/MQ135 NOT INSTALLED</color>";
+
+        var gasAnalytics = s.analytics != null ? s.analytics.gas_sensors : null;
+        var gasRaw = s.telemetry != null ? s.telemetry.gas_raw : null;
+        var caps = s.telemetry != null ? s.telemetry.capabilities : null;
+
+        bool mq2Present = (gasAnalytics != null && gasAnalytics.mq2 != null && gasAnalytics.mq2.present) ||
+                          (gasRaw != null && gasRaw.mq2_present) ||
+                          (caps != null && caps.mq2);
+        bool mq135Present = (gasAnalytics != null && gasAnalytics.mq135 != null && gasAnalytics.mq135.present) ||
+                            (gasRaw != null && gasRaw.mq135_present) ||
+                            (caps != null && caps.mq135);
+
+        if (!mq2Present && !mq135Present)
+            return "<color=#70889B>MQ-2: NOT INSTALLED | MQ-135: NOT INSTALLED</color>";
+
+        string mq2Txt = FormatSingleGasChannel("MQ-2", mq2Present, gasAnalytics?.mq2, gasRaw != null ? gasRaw.mq2_raw : 0, compact, out bool h2);
+        string mq135Txt = FormatSingleGasChannel("MQ-135", mq135Present, gasAnalytics?.mq135, gasRaw != null ? gasRaw.mq135_raw : 0, compact, out bool h135);
+        highAnomaly = h2 || h135;
+        return mq2Txt + "   |   " + mq135Txt;
+    }
+
+    private static string FormatSingleGasChannel(string label, bool present, GasSensorEvalData eval, int fallbackRaw, bool compact, out bool isHigh)
+    {
+        isHigh = false;
+        if (!present) return $"<color=#70889B>{label}: NOT INSTALLED</color>";
+
+        string status = (eval != null && !string.IsNullOrEmpty(eval.status)) ? eval.status : "RAW_ONLY";
+        int raw = eval != null && eval.raw_adc > 0 ? eval.raw_adc : fallbackRaw;
+        float ratio = eval != null ? eval.ratio_to_baseline : 0f;
+
+        if (status == "WARMING_UP" || status == "CALIBRATING")
+            return $"<color=#FFD166>{label}: {status} (ADC {raw})</color>";
+
+        if (status == "HIGH_ANOMALY")
+        {
+            isHigh = true;
+            return compact
+                ? $"<color=#FF3344><b>{label}: HIGH ({ratio:F2}x)</b></color>"
+                : $"<color=#FF3344><b>{label}: HIGH ANOMALY ({ratio:F2}x, ADC {raw})</b></color>";
+        }
+        if (status == "ELEVATED_ANOMALY")
+        {
+            return compact
+                ? $"<color=#FFB703>{label}: ELEVATED ({ratio:F2}x)</color>"
+                : $"<color=#FFB703>{label}: ELEVATED ({ratio:F2}x, ADC {raw})</color>";
+        }
+        if (status == "NOMINAL")
+        {
+            return compact
+                ? $"<color=#00FF88>{label}: NOMINAL ({ratio:F2}x)</color>"
+                : $"<color=#00FF88>{label}: NOMINAL ({ratio:F2}x, ADC {raw})</color>";
+        }
+        return $"<color=#00F0FF>{label}: ADC {raw}</color>";
     }
 
     private void RenderOledPreview(int page, RobotStateSnapshot s)

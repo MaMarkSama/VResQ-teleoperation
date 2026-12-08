@@ -69,6 +69,63 @@ namespace VResQ.Core
     /// Matches the exact JSON structure of the V-ResQ Web Dashboard (/api/state & /ws).
     /// </summary>
     [Serializable]
+    public class TelemetryCapabilitiesData
+    {
+        public bool pan_tilt;
+        public bool pan_tilt_360;
+        public bool ir_night_vision;
+        public bool gps_neo_m8n;
+        public bool mq2;
+        public bool mq135;
+        public bool battery_adc;
+        public bool encoders;
+        public bool imu_bias_calibrated_fw;
+    }
+
+    [Serializable]
+    public class GasRawData
+    {
+        public bool mq2_present;
+        public int mq2_raw;
+        public bool mq135_present;
+        public int mq135_raw;
+        public bool certified_gas_measurement;
+    }
+
+    [Serializable]
+    public class GasSensorEvalData
+    {
+        public string sensor;
+        public bool present;
+        public string status = "NOT_INSTALLED";
+        public int raw_adc;
+        public float filtered_adc;
+        public float baseline_adc;
+        public float ratio_to_baseline;
+        public float z_score;
+        public bool anomaly;
+        public bool certified_gas_measurement;
+        public string disclaimer;
+    }
+
+    [Serializable]
+    public class GasSensorsAnalyticsData
+    {
+        public GasSensorEvalData mq2 = new GasSensorEvalData { sensor = "MQ-2", status = "NOT_INSTALLED" };
+        public GasSensorEvalData mq135 = new GasSensorEvalData { sensor = "MQ-135", status = "NOT_INSTALLED" };
+        public bool certified_gas_measurement;
+        public string disclaimer;
+    }
+
+    [Serializable]
+    public class EnvironmentalMapSummaryData
+    {
+        public int mapped_cells;
+        public int gas_anomaly_cells;
+        public bool certified_safety_instrument;
+    }
+
+    [Serializable]
     public class TelemetryData
     {
         public float ultrasonic_cm;
@@ -85,10 +142,15 @@ namespace VResQ.Core
         public TelemetryAlerts alerts = new TelemetryAlerts();
         public int fsm_state;
         public int servo_deg = 90;
+        public int tilt_deg = 90;
         public int flags;
         public int sensor_flags;
         public int oled_page;
         public SensorStatusFlags sensors = new SensorStatusFlags();
+        public int protocol_version = 5;
+        public int cap_flags;
+        public TelemetryCapabilitiesData capabilities = new TelemetryCapabilitiesData();
+        public GasRawData gas_raw = new GasRawData();
         public int rx_ok;
         public int crc_errors;
         public int esp32_cmd_rx_ok;
@@ -137,6 +199,8 @@ namespace VResQ.Core
         public AirQualityData air = new AirQualityData();
         public SurvivabilityData survivability = new SurvivabilityData();
         public TractionAnalyticsData traction = new TractionAnalyticsData();
+        public GasSensorsAnalyticsData gas_sensors = new GasSensorsAnalyticsData();
+        public EnvironmentalMapSummaryData environmental_map = new EnvironmentalMapSummaryData();
         public string fire_risk;
         public string collapse_risk;
     }

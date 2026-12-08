@@ -175,8 +175,29 @@ namespace VResQ.SwarmCommandCenter
             workspace.localPosition = new Vector3(0, 230, -10);
             workspace.localRotation = Quaternion.identity;
             layoutManager.SetWorkspaceBaseScale(Vector3.one * 1.15f);
-            if (legacyVrHud.GetComponent<VResqOperationsPanel>()?.commandRig != null)
+            var opsPanel = legacyVrHud.GetComponent<VResqOperationsPanel>();
+            if (opsPanel?.commandRig != null)
+            {
                 legacyVrHud.transform.Find("Operations_Navigation")?.gameObject.SetActive(false);
+                var embeddedUi = opsPanel.commandRig.GetComponentInChildren<SwarmCommandCenterUI>(true);
+                if (embeddedUi != null)
+                {
+                    if (modeManager != null) embeddedUi.modeManager = modeManager;
+                    if (fleetStore != null) embeddedUi.fleetStore = fleetStore;
+                    if (apiClient != null) embeddedUi.apiClient = apiClient;
+                    if (safetyGuard != null) embeddedUi.safetyGuard = safetyGuard;
+                    if (connectionManager != null) embeddedUi.connectionManager = connectionManager;
+                    if (fleetRegistry != null) embeddedUi.fleetRegistry = fleetRegistry;
+                    if (missionPlanner != null) embeddedUi.missionPlanner = missionPlanner;
+                    if (activeVision != null) embeddedUi.activeVision = activeVision;
+                    if (cameraWall != null) embeddedUi.cameraWall = cameraWall;
+                    if (digitalTwin != null) embeddedUi.digitalTwin = digitalTwin;
+                    if (topologyController != null) embeddedUi.topologyController = topologyController;
+                    if (explainableDecisions != null) embeddedUi.explainableDecisions = explainableDecisions;
+                    if (simulationLab != null) embeddedUi.simulationLab = simulationLab;
+                    if (benchmarkReplay != null) embeddedUi.benchmarkReplay = benchmarkReplay;
+                }
+            }
         }
 
         public void BindLegacyReferencesIfMissing()

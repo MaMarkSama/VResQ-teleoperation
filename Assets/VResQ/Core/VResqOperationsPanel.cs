@@ -397,7 +397,13 @@ namespace VResQ.Core
                 swarmPlot.SetSnapshot(value["_map"]);
             }
             else if (ActiveTab == "Telemetry")
-                summary.text = $"Robot {Read(value, "identity.node_name")}  |  ESP32 {Read(value, "esp32_online")}  |  E-stop {Read(value, "estop")}\nRX {Read(value, "telemetry.rx_ok")}  CRC errors {Read(value, "telemetry.crc_errors")}  FSM {Read(value, "telemetry.fsm_state")}";
+            {
+                string mq2 = Read(value, "analytics.gas_sensors.mq2.status");
+                if (mq2 == "--") mq2 = Read(value, "telemetry.gas_raw.mq2_present") == "True" ? "RAW:" + Read(value, "telemetry.gas_raw.mq2_raw") : "NOT_INSTALLED";
+                string mq135 = Read(value, "analytics.gas_sensors.mq135.status");
+                if (mq135 == "--") mq135 = Read(value, "telemetry.gas_raw.mq135_present") == "True" ? "RAW:" + Read(value, "telemetry.gas_raw.mq135_raw") : "NOT_INSTALLED";
+                summary.text = $"Robot {Read(value, "identity.node_name")}  |  ESP32 {Read(value, "esp32_online")}  |  E-stop {Read(value, "estop")}\nRX {Read(value, "telemetry.rx_ok")}  CRC {Read(value, "telemetry.crc_errors")}  FSM {Read(value, "telemetry.fsm_state")}  |  MQ2 {mq2}  MQ135 {mq135}";
+            }
             else summary.text = $"XR active {Read(value, "operator.xr_device_active")}\n{Read(value, "operator.passthrough")}";
         }
 
@@ -415,11 +421,24 @@ namespace VResQ.Core
         private void UpdateNodes(JToken value)
         {
             var nodes = new List<JToken>(value["nodes"] as JArray ?? value["discovered"] as JArray ?? new JArray());
+            foreach (var regNode in VResqNodeRegistry.Shared.Nodes.Values)
+            {
+                if (regNode == null || string.IsNullOrWhiteSpace(regNode.host)) continue;
+                string badge = regNode.hasDuplicateUidConflict ? "CONFLICT!" : regNode.state.ToString().ToUpperInvariant();
+                nodes.Add(new JObject
+                {
+                    ["ip"] = regNode.host,
+                    ["port"] = regNode.port,
+                    ["node_uid"] = regNode.nodeUid,
+                    ["node_name"] = $"{regNode.displayName} [{badge}]",
+                    ["_conflict"] = regNode.hasDuplicateUidConflict
+                });
+            }
             var profile = GetComponent<VResqFrameworkConfig>()?.Profile;
             if (profile?.fleetNodes != null)
                 foreach (var endpoint in profile.fleetNodes)
                     if (endpoint != null && endpoint.isOnline)
-                        nodes.Add(new JObject { ["ip"] = endpoint.ipAddress, ["port"] = endpoint.port, ["node_name"] = endpoint.displayName });
+                        nodes.Add(new JObject { ["ip"] = endpoint.ipAddress, ["port"] = endpoint.port, ["node_uid"] = endpoint.nodeUid, ["node_name"] = endpoint.displayName });
             var labels = new List<string>(); var hosts = new List<string>(); var ports = new List<int>();
             var seen = new HashSet<string>();
             foreach (var node in nodes)
@@ -449,10 +468,31 @@ namespace VResQ.Core
         {
             int index = nodeSelector.value;
             if (index < 0 || index >= nodeHosts.Count) return;
+            var reg = VResqNodeRegistry.Shared.FindByEndpoint(nodeHosts[index], nodePorts[index]);
+            if (reg != null && reg.hasDuplicateUidConflict)
+            {
+                failure = "Blocked: " + reg.conflictReason;
+                return;
+            }
             GetComponent<VResQ.Control.VResqTeleopController>()?.SetDriveArmed(false);
-            GetComponent<VResqClient>().SwitchRobot(nodeHosts[index], nodePorts[index]);
+            var client = GetComponent<VResqClient>();
+            client.ReleaseControlLease();
+            client.SwitchRobot(nodeHosts[index], nodePorts[index]);
             OpenLiveFromCommand();
         }
+
+        public bool ConnectManualEndpoint(string rawHostOrUrl, out string msg)
+        {
+            var client = GetComponent<VResqClient>();
+            if (client == null) { msg = "VResqClient missing"; return false; }
+            bool ok = client.ConnectManualEndpoint(rawHostOrUrl, out msg);
+            if (ok) OpenLiveFromCommand();
+            else failure = msg;
+            return ok;
+        }
+
+        public void RequestControlOnActiveNode() => GetComponent<VResqClient>()?.RequestControlLease();
+        public void ReleaseControlOnActiveNode() => GetComponent<VResqClient>()?.ReleaseControlLease();
 
         private void RestartXr()
         {

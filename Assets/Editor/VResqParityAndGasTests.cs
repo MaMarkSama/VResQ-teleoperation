@@ -1,0 +1,325 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using UnityEditor;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using VResQ.Control;
+using VResQ.Core;
+using VResQ.HMI;
+
+/// <summary>
+/// Combined Verification Suite for:
+/// 1. Phase P1 Canonical Node Registry & Source Fencing (VResqP1NodeRegistryTests)
+/// 2. Phase P2 Manual Endpoint & View vs Control Lease Separation
+/// 3. VR Web-Dashboard Control Parity (Hold-to-Drive D-Pad, Motor Test route/guard, OLED FX/Auto, AI Snap, Web Control Deck)
+/// 4. MQ-2 & MQ-135 Qualitative Gas Telemetry Deserialization, Capability Flags & HUD Honesty
+/// </summary>
+public static class VResqParityAndGasTests
+{
+    [Serializable]
+    private class CheckResult
+    {
+        public string name;
+        public bool passed;
+        public string detail;
+    }
+
+    [Serializable]
+    private class SuiteReport
+    {
+        public string suite = "VResQ_VR_Parity_P2_And_MQ2_MQ135";
+        public string timestamp_utc;
+        public int total;
+        public int passed;
+        public int failed;
+        public List<CheckResult> results = new List<CheckResult>();
+    }
+
+    [MenuItem("V-ResQ/Run Full P1 + VR Parity + MQ2-MQ135 Suite")]
+    public static void RunAll()
+    {
+        var report = new SuiteReport { timestamp_utc = DateTime.UtcNow.ToString("O") };
+
+        void Check(bool condition, string name, string detail = "")
+        {
+            report.total++;
+            if (condition)
+            {
+                report.passed++;
+                report.results.Add(new CheckResult { name = name, passed = true, detail = detail });
+                Debug.Log("[PARITY_GAS_TEST] PASS: " + name + (string.IsNullOrEmpty(detail) ? "" : " | " + detail));
+            }
+            else
+            {
+                report.failed++;
+                report.results.Add(new CheckResult { name = name, passed = false, detail = detail });
+                Debug.LogError("[PARITY_GAS_TEST] FAIL: " + name + (string.IsNullOrEmpty(detail) ? "" : " | " + detail));
+            }
+        }
+
+        try
+        {
+            RunVrControlParityAndP2Checks(Check);
+            RunMq2Mq135Checks(Check);
+            RunGimbal360AndIrChecks(Check);
+        }
+        catch (Exception ex)
+        {
+            Check(false, "Unhandled exception during VR Parity & Gas suite", ex.ToString());
+        }
+        finally
+        {
+            VResqNodeRegistry.Shared.Clear();
+        }
+
+        // Also run full P1 Node Registry + VResqRegressionChecks.VerifyScene() + VResqOperationsChecks
+        try
+        {
+            VResqP1NodeRegistryTests.RunAll();
+            Check(true, "Full P1 Node Registry (P1.1-P1.23) + VResqRegressionChecks + VResqOperationsChecks passed");
+        }
+        catch (Exception ex)
+        {
+            Check(false, "VResqP1NodeRegistryTests.RunAll() failed", ex.Message);
+        }
+        finally
+        {
+            VResqNodeRegistry.Shared.Clear();
+        }
+
+        string outPath = Path.Combine(Application.dataPath, "..", "Logs", "vr_parity_and_gas_results.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(outPath));
+        File.WriteAllText(outPath, JsonConvert.SerializeObject(report, Formatting.Indented));
+        Debug.Log($"[PARITY_GAS_TEST] SUMMARY: {report.passed}/{report.total} passed, {report.failed} failed -> {outPath}");
+
+        if (report.failed > 0)
+        {
+            throw new InvalidOperationException($"VResqParityAndGasTests failed ({report.failed}/{report.total} failures). See {outPath}");
+        }
+    }
+
+    private static void RunVrControlParityAndP2Checks(Action<bool, string, string> Check)
+    {
+        VResqNodeRegistry.Shared.Clear();
+        var root = new GameObject("VR_Parity_Fixture");
+        try
+        {
+            var client = root.AddComponent<VResqClient>();
+            client.connectOnStart = false;
+            client.autoReconnect = false;
+            var teleop = root.AddComponent<VResqTeleopController>();
+            var deck = root.AddComponent<VResqWebControlDeck>();
+
+            // 1. Default connection is read-only view (ControlLeaseRequested == false)
+            Check(!client.ControlLeaseRequested, "VR.1 VResqClient starts in read-only View mode (ControlLeaseRequested=false)", "");
+
+            // 2. Manual endpoint parser handles bare IP, host:port, http URL, and rejects invalid input
+            bool badEmpty = !client.ConnectManualEndpoint("", out string emptyMsg);
+            bool badUrl = !client.ConnectManualEndpoint("://broken", out _);
+            bool okHostPort = client.ConnectManualEndpoint("192.168.1.138:8000", out string okMsg);
+            Check(badEmpty && badUrl && okHostPort && client.robotIp == "192.168.1.138" && client.port == 8000 && !client.ControlLeaseRequested,
+                "VR.2 ConnectManualEndpoint parses host:port into read-only View without hardcoding IPs",
+                $"ip={client.robotIp}:{client.port}, msg={okMsg}");
+
+            bool okBareHost = client.ConnectManualEndpoint("192.168.1.123", out _);
+            Check(okBareHost && client.robotIp == "192.168.1.123" && client.port == 8000,
+                "VR.3 ConnectManualEndpoint defaults bare host to port 8000",
+                $"ip={client.robotIp}:{client.port}");
+
+            // 3. Motor test path builder matches exact FastAPI /api/motor_test/{pattern}?pwm=&seconds= route + clamps safely
+            string pathLeft = VResqClient.BuildMotorTestPath("left", 999, 9.5f);
+            string pathInvalid = VResqClient.BuildMotorTestPath("evil;rm", 10, 0.01f);
+            Check(pathLeft == "/api/motor_test/left?pwm=220&seconds=1.00" &&
+                  pathInvalid == "/api/motor_test/both?pwm=60&seconds=0.15",
+                "VR.4 BuildMotorTestPath targets /api/motor_test/{pattern} with strict PWM & duration clamps",
+                $"left='{pathLeft}', fallback='{pathInvalid}'");
+
+            // 4. Motor test strictly blocked while disarmed
+            int sentBefore = client.OperatorCommandsSent;
+            client.SendMotorTestCommand("both", 150, 0.30f);
+            Check(client.OperatorCommandsSent == sentBefore && client.LastCommandStatus.Contains("blocked"),
+                "VR.5 SendMotorTestCommand refuses to run while disarmed",
+                $"status={client.LastCommandStatus}");
+
+            // 5. Virtual D-Pad drive blocked while disarmed, works when armed, and HoldButton auto-zeroes on pointer exit/up
+            bool blockedDisarmed = !teleop.SetVirtualDrive(1f, 0f) && !teleop.VirtualDriveActive;
+            SetPrivateField(teleop, "<DriveArmed>k__BackingField", true);
+            bool okArmed = teleop.SetVirtualDrive(0.8f, -0.5f) && teleop.VirtualDriveActive &&
+                           Mathf.Approximately(teleop.VirtualDriveInput.y, 0.8f) &&
+                           Mathf.Approximately(teleop.VirtualDriveInput.x, -0.5f);
+            bool rejectedNan = !teleop.SetVirtualDrive(float.NaN, 0f) && !teleop.VirtualDriveActive;
+            Check(blockedDisarmed && okArmed && rejectedNan,
+                "VR.6 VResqTeleopController virtual D-Pad enforces DriveArmed & rejects non-finite axes", "");
+
+            // HoldButton fail-safe auto-zero on OnPointerExit & Release
+            var btnObj = new GameObject("TestHoldBtn");
+            btnObj.transform.SetParent(root.transform, false);
+            var hold = btnObj.AddComponent<VResqHoldButton>();
+            hold.linearAxis = 1f;
+            hold.angularAxis = 0f;
+            hold.OnHeldChanged += (l, a) => teleop.SetVirtualDrive(l, a);
+            hold.OnReleased += () => teleop.ClearVirtualDrive();
+            hold.OnPointerDown(null);
+            bool heldActive = hold.IsHeld && teleop.VirtualDriveActive && Mathf.Approximately(teleop.VirtualDriveInput.y, 1f);
+            hold.OnPointerExit(null);
+            bool exitZeroed = !hold.IsHeld && !teleop.VirtualDriveActive && teleop.VirtualDriveInput == Vector2.zero;
+            Check(heldActive && exitZeroed,
+                "VR.7 VResqHoldButton auto-zeroes virtual drive immediately on pointer exit/release", "");
+
+            // ReleaseControlLease disarms teleop & clears virtual drive
+            hold.OnPointerDown(null);
+            client.ReleaseControlLease();
+            Check(!teleop.DriveArmed && !teleop.VirtualDriveActive && !client.ControlLeaseRequested,
+                "VR.8 ReleaseControlLease disarms drive, clears virtual D-Pad, and returns to read-only View", "");
+
+            // 6. VR Web Control Deck builds cleanly, stays hidden by default, and wires hold buttons + Web-parity controls
+            deck.EnsureBuilt();
+            var holdButtons = deck.deckRoot.GetComponentsInChildren<VResqHoldButton>(true);
+            bool hasAllKeyControls =
+                deck.deckRoot.transform.Find("WEB_REQ_CTRL") != null &&
+                deck.deckRoot.transform.Find("WEB_REL_CTRL") != null &&
+                deck.deckRoot.transform.Find("WEB_ESTOP") != null &&
+                deck.deckRoot.transform.Find("WEB_OLED_0") != null &&
+                deck.deckRoot.transform.Find("WEB_OLED_FX") != null &&
+                deck.deckRoot.transform.Find("WEB_OLED_AUTO") != null &&
+                deck.deckRoot.transform.Find("WEB_AI_SNAP") != null &&
+                deck.deckRoot.transform.Find("WEB_MOT_L") != null &&
+                deck.deckRoot.transform.Find("WEB_MOT_B") != null &&
+                deck.deckRoot.transform.Find("WEB_MOT_R") != null &&
+                deck.deckRoot.transform.Find("WEB_GIMBAL_L") != null &&
+                deck.deckRoot.transform.Find("WEB_GIMBAL_R") != null &&
+                deck.deckRoot.transform.Find("WEB_GIMBAL_UP") != null &&
+                deck.deckRoot.transform.Find("WEB_GIMBAL_DN") != null &&
+                deck.deckRoot.transform.Find("WEB_GIMBAL_STOP") != null &&
+                deck.deckRoot.transform.Find("WEB_IR_LIGHT") != null &&
+                deck.deckRoot.transform.Find("WEB_IR_ENHANCE") != null;
+            Check(!deck.IsOpen && holdButtons.Length == 8 && hasAllKeyControls,
+                "VR.9 VResqWebControlDeck builds 4 D-Pad + 4 Gimbal 360 hold buttons + IR 3W controls and stays closed by default",
+                $"holdButtons={holdButtons.Length}");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(root);
+        }
+    }
+
+    private static void RunMq2Mq135Checks(Action<bool, string, string> Check)
+    {
+        VResqNodeRegistry.Shared.Clear();
+        var root = new GameObject("MQ_Gas_Fixture");
+        try
+        {
+            var client = root.AddComponent<VResqClient>();
+            client.connectOnStart = false;
+            client.autoReconnect = false;
+            double now = VResqNodeRegistry.NowRealtime();
+            const string uid = "vresq-node-zero-primary";
+
+            VResqNodeRegistry.Shared.ReportDiscovery(uid, "V-ResQ Node Zero", 1, 0, "t2-dashboard", "192.168.1.138", 8000, "udp_beacon", now);
+            VResqNodeRegistry.Shared.SelectViewNode(uid, out int gen, out _);
+            client.robotIp = "192.168.1.138";
+            client.port = 8000;
+            SetPrivateField(client, "selectedNodeUid", uid);
+
+            // 1. Exact schema matching live Node Zero when MQ-2 / MQ-135 are NOT installed
+            string notInstalledJson = "{\"identity\":{\"node_uid\":\"" + uid + "\",\"node_name\":\"V-ResQ Node Zero\",\"robot_id\":1,\"role\":\"t2-dashboard\"},\"telemetry\":{\"temp_c\":30.0,\"humidity\":50.0,\"ultrasonic_cm\":40.0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90,\"protocol_version\":6,\"cap_flags\":0,\"capabilities\":{\"mq2\":false,\"mq135\":false,\"encoders\":false,\"imu_bias_calibrated_fw\":false},\"gas_raw\":{\"mq2_present\":false,\"mq2_raw\":0,\"mq135_present\":false,\"mq135_raw\":0,\"certified_gas_measurement\":false}},\"analytics\":{\"gas_sensors\":{\"mq2\":{\"sensor\":\"MQ-2\",\"present\":false,\"status\":\"NOT_INSTALLED\",\"certified_gas_measurement\":false},\"mq135\":{\"sensor\":\"MQ-135\",\"present\":false,\"status\":\"NOT_INSTALLED\",\"certified_gas_measurement\":false},\"certified_gas_measurement\":false}}}";
+            bool ok0 = client.ProcessIncomingJsonWithSource(notInstalledJson, false, "192.168.1.138", 8000, gen);
+            var reg = VResqNodeRegistry.Shared.GetNode(uid);
+            string fmt0 = RescueRobotVRHUD.FormatGasSummary(client.LatestState, compact: false, out bool high0);
+            Check(ok0 && !reg.capabilities.hasMq2 && !reg.capabilities.hasMq135 &&
+                  fmt0.Contains("NOT INSTALLED") && !fmt0.Contains("ppm") && !high0,
+                "GAS.1 Absent MQ-2/MQ-135 explicitly renders NOT INSTALLED without fake ppm",
+                $"fmt='{fmt0}'");
+
+            // 2. Warming up & calibrating state
+            string warmupJson = "{\"identity\":{\"node_uid\":\"" + uid + "\"},\"telemetry\":{\"temp_c\":30.0,\"humidity\":50.0,\"ultrasonic_cm\":40.0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90,\"protocol_version\":6,\"cap_flags\":12,\"capabilities\":{\"mq2\":true,\"mq135\":true},\"gas_raw\":{\"mq2_present\":true,\"mq2_raw\":512,\"mq135_present\":true,\"mq135_raw\":420,\"certified_gas_measurement\":false}},\"analytics\":{\"gas_sensors\":{\"mq2\":{\"sensor\":\"MQ-2\",\"present\":true,\"status\":\"WARMING_UP\",\"raw_adc\":512},\"mq135\":{\"sensor\":\"MQ-135\",\"present\":true,\"status\":\"CALIBRATING\",\"raw_adc\":420}}}}";
+            bool ok1 = client.ProcessIncomingJsonWithSource(warmupJson, false, "192.168.1.138", 8000, gen);
+            string fmt1 = RescueRobotVRHUD.FormatGasSummary(client.LatestState, compact: false, out bool high1);
+            Check(ok1 && reg.capabilities.hasMq2 && reg.capabilities.hasMq135 && reg.capabilities.protocolVersion == 6 &&
+                  fmt1.Contains("WARMING_UP") && fmt1.Contains("CALIBRATING") && !high1,
+                "GAS.2 MQ-2/MQ-135 capability flags & WARMING_UP/CALIBRATING states propagate to registry & HUD",
+                $"hasMq2={reg.capabilities.hasMq2}, hasMq135={reg.capabilities.hasMq135}");
+
+            // 3. Elevated & High Anomaly detection
+            string anomalyJson = "{\"identity\":{\"node_uid\":\"" + uid + "\"},\"telemetry\":{\"temp_c\":30.0,\"humidity\":50.0,\"ultrasonic_cm\":40.0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90,\"protocol_version\":6,\"cap_flags\":12,\"capabilities\":{\"mq2\":true,\"mq135\":true},\"gas_raw\":{\"mq2_present\":true,\"mq2_raw\":1840,\"mq135_present\":true,\"mq135_raw\":920,\"certified_gas_measurement\":false}},\"analytics\":{\"gas_sensors\":{\"mq2\":{\"sensor\":\"MQ-2\",\"present\":true,\"status\":\"HIGH_ANOMALY\",\"raw_adc\":1840,\"ratio_to_baseline\":2.15,\"z_score\":6.4,\"anomaly\":true},\"mq135\":{\"sensor\":\"MQ-135\",\"present\":true,\"status\":\"ELEVATED_ANOMALY\",\"raw_adc\":920,\"ratio_to_baseline\":1.52,\"z_score\":3.4,\"anomaly\":true}}}}";
+            bool ok2 = client.ProcessIncomingJsonWithSource(anomalyJson, false, "192.168.1.138", 8000, gen);
+            string fmt2 = RescueRobotVRHUD.FormatGasSummary(client.LatestState, compact: false, out bool high2);
+            Check(ok2 && high2 && fmt2.Contains("HIGH ANOMALY") && fmt2.Contains("2.15x") && fmt2.Contains("ELEVATED") && fmt2.Contains("1.52x"),
+                "GAS.3 HIGH_ANOMALY & ELEVATED_ANOMALY render ratios/ADC and flag highAnomaly alert",
+                $"high={high2}, fmt='{fmt2}'");
+
+            // 4. Protocol report surfaces MQ-2 / MQ-135 uncertified section
+            var protoJson = JObject.Parse("{\"serial\":{\"protocol\":{\"name\":\"TELEM_V6\"}},\"state\":{\"telemetry\":{\"gas_raw\":{\"mq2_present\":true,\"mq2_raw\":1840,\"mq135_present\":true,\"mq135_raw\":920,\"certified_gas_measurement\":false}}}}");
+            string reportStr = VResqDashboardReport.Protocol(protoJson);
+            Check(reportStr.Contains("GAS SENSORS (MQ-2 / MQ-135") && reportStr.Contains("1840") && reportStr.Contains("920") && reportStr.Contains("False"),
+                "GAS.4 VResqDashboardReport.Protocol includes MQ-2/MQ-135 raw readings and uncertified flag", "");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(root);
+        }
+    }
+
+    private static void RunGimbal360AndIrChecks(Action<bool, string, string> Check)
+    {
+        VResqNodeRegistry.Shared.Clear();
+        var root = new GameObject("Gimbal_IR_Fixture");
+        try
+        {
+            var client = root.AddComponent<VResqClient>();
+            client.connectOnStart = false;
+            client.autoReconnect = false;
+            double now = VResqNodeRegistry.NowRealtime();
+            const string uid = "vresq-node-one-secondary";
+
+            VResqNodeRegistry.Shared.ReportDiscovery(uid, "V-ResQ Node One", 2, 0, "relay", "192.168.1.122", 8000, "udp_beacon", now);
+            VResqNodeRegistry.Shared.SelectViewNode(uid, out int gen, out _);
+            client.robotIp = "192.168.1.122";
+            client.port = 8000;
+            SetPrivateField(client, "selectedNodeUid", uid);
+
+            // GIMBAL.1: CAP_PAN_TILT_360 (0x0080 = 128) | CAP_IR_NIGHT_VISION (0x0100 = 256) = 384
+            string capJson = "{\"identity\":{\"node_uid\":\"" + uid + "\"},\"telemetry\":{\"temp_c\":32.0,\"humidity\":55.0,\"ultrasonic_cm\":80.0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90,\"protocol_version\":6,\"cap_flags\":384,\"capabilities\":{\"pan_tilt_360\":true,\"ir_night_vision\":true}}}";
+            bool okCap = client.ProcessIncomingJsonWithSource(capJson, false, "192.168.1.122", 8000, gen);
+            var reg = VResqNodeRegistry.Shared.GetNode(uid);
+            Check(okCap && reg != null && reg.capabilities.hasPanTilt360 && reg.capabilities.hasIrNightVision,
+                "GIMBAL.1 CAP_PAN_TILT_360 (0x0080) & CAP_IR_NIGHT_VISION (0x0100) propagate to VResqNodeRegistry",
+                $"pan360={reg?.capabilities.hasPanTilt360}, ir={reg?.capabilities.hasIrNightVision}");
+
+            // GIMBAL.2: BuildGimbalJogPayload clamps velocity, guards NaN, and forces zero on stop=true
+            var jogObj = JObject.Parse(VResqClient.BuildGimbalJogPayload(2.5f, -0.72f, stop: false, dtSec: 0.08f));
+            var stopObj = JObject.Parse(VResqClient.BuildGimbalJogPayload(0.8f, 0.8f, stop: true));
+            var nanObj = JObject.Parse(VResqClient.BuildGimbalJogPayload(float.NaN, float.PositiveInfinity, stop: false));
+            Check((string)jogObj["servo_type"] == "continuous_360" &&
+                  Math.Abs((double)jogObj["pan_vel"] - 1.0) < 0.01 &&
+                  Math.Abs((double)jogObj["tilt_vel"] + 0.72) < 0.01 &&
+                  (bool)stopObj["stop_gimbal"] && (double)stopObj["pan_vel"] == 0.0 && (double)stopObj["tilt_vel"] == 0.0 &&
+                  (double)nanObj["pan_vel"] == 0.0 && (double)nanObj["tilt_vel"] == 0.0,
+                "GIMBAL.2 BuildGimbalJogPayload clamps continuous_360 velocities, handles NaN, and zeroes on stop",
+                $"jog={jogObj.ToString(Formatting.None)}");
+
+            // GIMBAL.3: BuildIrNightVisionPayload validates ir_light, ir_night_enhance, and reset_gimbal_travel
+            var irOn = JObject.Parse(VResqClient.BuildIrNightVisionPayload("on", true, resetTravel: true));
+            var irBad = JObject.Parse(VResqClient.BuildIrNightVisionPayload("invalid_mode", false, resetTravel: false));
+            Check((string)irOn["ir_light"] == "on" && (bool)irOn["ir_night_enhance"] && (bool)irOn["reset_gimbal_travel"] &&
+                  (string)irBad["ir_light"] == "off" && !(bool)irBad["ir_night_enhance"],
+                "GIMBAL.3 BuildIrNightVisionPayload sanitizes 3W IR light modes and CLAHE enhance toggle",
+                $"irOn={irOn.ToString(Formatting.None)}");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(root);
+        }
+    }
+
+    private static void SetPrivateField(object target, string fieldName, object value)
+    {
+        var field = target.GetType().GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
+        if (field == null) throw new MissingFieldException(target.GetType().Name, fieldName);
+        field.SetValue(target, value);
+    }
+}

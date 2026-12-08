@@ -68,15 +68,59 @@ namespace VResQ.Control
         public bool DriveArmed { get; private set; }
         public bool NeutralRequired { get; private set; }
         public string DriveStatus { get; private set; } = "DISARMED";
+        public Vector2 VirtualDriveInput { get; private set; }
+        public bool VirtualDriveActive { get; private set; }
         private string armedTarget;
 
         private float _nextObstacleHapticAt = 0f;
+
+        /// <summary>
+        /// Sets hold-to-drive virtual D-Pad input (from VR pointer / Desktop Web-parity deck).
+        /// Strictly requires DriveArmed and rejects non-finite axes; automatically zeroed on release/disarm.
+        /// </summary>
+        public bool SetVirtualDrive(float linear, float angular)
+        {
+            if (float.IsNaN(linear) || float.IsInfinity(linear) || float.IsNaN(angular) || float.IsInfinity(angular))
+            {
+                ClearVirtualDrive();
+                return false;
+            }
+            if (!DriveArmed)
+            {
+                ClearVirtualDrive();
+                DriveStatus = "DISARMED - arm drive before using D-Pad";
+                return false;
+            }
+            VirtualDriveInput = new Vector2(Mathf.Clamp(angular, -1f, 1f), Mathf.Clamp(linear, -1f, 1f));
+            VirtualDriveActive = VirtualDriveInput.sqrMagnitude > 0.0001f;
+            return true;
+        }
+
+        public void ClearVirtualDrive()
+        {
+            VirtualDriveInput = Vector2.zero;
+            VirtualDriveActive = false;
+        }
 
         public void SetDriveArmed(bool armed)
         {
             if (armed && Camera.main != null && Camera.main.GetComponent<VResqHeadsetPassthrough>()?.Isolated == true)
             { DriveStatus = "Cannot arm during headset-only test"; return; }
-            var client = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
+            var client = GetComponent<VResqClient>() != null ? GetComponent<VResqClient>() : VResqClient.Instance;
+            if (armed && client != null)
+            {
+                var regNode = client.ActiveRegistryEntry;
+                if (regNode != null && (regNode.hasDuplicateUidConflict || regNode.state == VResqNodeState.IdentityMismatch))
+                {
+                    DriveStatus = "Cannot arm: " + (regNode.hasDuplicateUidConflict ? "duplicate_uid_conflict" : "identity_mismatch");
+                    if (Application.isPlaying) VResQ.HMI.VResqHMIFeedback.Instance?.PlayWarningPulse();
+                    return;
+                }
+                if (client.ControlAuthenticated && !client.ControlLeaseRequested)
+                {
+                    client.RequestControlLease();
+                }
+            }
             if (armed && (client == null || !client.ControlAuthenticated || client.LatestState == null || !client.LatestState.motion_authorized || client.StateAgeSeconds > 1.2f))
             {
                 DriveStatus = "Cannot arm: link / lease / safety / telemetry unavailable";
@@ -86,6 +130,7 @@ namespace VResQ.Control
             bool changed = DriveArmed != armed;
             DriveArmed = armed;
             NeutralRequired = armed;
+            if (!armed) ClearVirtualDrive();
             armedTarget = client != null ? client.robotIp + ":" + client.port : "";
             DriveStatus = armed ? "ARMED - release stick to neutral" : "DISARMED";
             if (Application.isPlaying && changed)
@@ -96,8 +141,8 @@ namespace VResQ.Control
             if (!armed) { _wasMoving = false; client?.StopOperatorMotion(); client?.SendDriveCommand(0, 0, currentServoDeg, speedScale); }
         }
 
-        private void OnApplicationFocus(bool focus) { if (!focus) SetDriveArmed(false); }
-        private void OnDisable() { if (Application.isPlaying) SetDriveArmed(false); }
+        private void OnApplicationFocus(bool focus) { if (!focus) { ClearVirtualDrive(); SetDriveArmed(false); } }
+        private void OnDisable() { ClearVirtualDrive(); if (Application.isPlaying) SetDriveArmed(false); }
         private int _lastSentServoDeg = 90;
         private float _servoFloatDeg = 90f;
         private float _cameraLookYaw = 0f;
@@ -548,6 +593,12 @@ namespace VResQ.Control
                 linear = handGestures.HandDriveInput.y;
                 angular = handGestures.HandDriveInput.x;
                 gripOrShift = handGestures.HasActiveHandDrive;
+            }
+            if (VirtualDriveActive && Mathf.Abs(linear) < 0.01f && Mathf.Abs(angular) < 0.01f)
+            {
+                linear = VirtualDriveInput.y;
+                angular = VirtualDriveInput.x;
+                gripOrShift = true;
             }
             var operatorHud = GetComponent<RescueRobotVRHUD>();
             bool menuOpen = (operations != null && operations.ActiveTab != "Live") ||
