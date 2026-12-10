@@ -692,16 +692,20 @@ public class RescueRobotVRHUD : MonoBehaviour
         if (sensorStripText != null)
         {
             string usCard = (freshTelemetry && sensors.ultrasonic) ? $"<color=#00FF88>{t.ultrasonic_cm:F0} cm</color>" : (t.ultrasonic_cm > 0 ? $"{t.ultrasonic_cm:F0} cm" : "standby");
+            string bmeMissingTag = espOnline ? "<color=#FFB703>NO I2C 0x76</color>" : "<color=#70889B>WAIT ESP32</color>";
+            string oledMissingTag = espOnline ? "<color=#FFB703>NO I2C 0x3C</color>" : "<color=#70889B>WAIT ESP32</color>";
             string bmeCard = (freshTelemetry && sensors.bme280)
-                ? $"<color=#00FF88>{t.temp_c:F1}°C / {t.humidity:F0}%</color>"
-                : (dispTemp > 0.1f ? $"<color=#00F0FF>Host {dispTemp:F1}°C</color>" : "standby");
+                ? $"<color=#00FF88>{t.temp_c:F1}°C / {t.humidity:F0}% / {t.pressure_hpa:F0}hPa</color>"
+                : bmeMissingTag;
             string mpuCard = (freshTelemetry && sensors.mpu6050)
                 ? $"<color=#00FF88>P:{t.pitch_deg:F0}° R:{t.roll_deg:F0}°</color>"
                 : $"<color=#00F0FF>ODO {normHdg:000.0}°</color>";
-            string oledCard = (freshTelemetry && sensors.oled) ? $"<color=#00FF88>Page {s.oled_page}</color>" : $"Page {s.oled_page}";
+            string oledCard = (freshTelemetry && sensors.oled)
+                ? $"<color=#00FF88>Page {s.oled_page}</color>"
+                : oledMissingTag;
             string altCard = (freshTelemetry && sensors.bme280)
-                ? $"{t.altitude_m:F1} m"
-                : (s.host != null ? $"RAM {s.host.ram_pct:F0}% / Disk {s.host.disk_pct:F0}%" : $"{t.altitude_m:F1} m");
+                ? $"<color=#00FF88>{t.altitude_m:F1} m</color>"
+                : (s.host != null ? $"CPU {s.host.cpu_temp_c:F0}°C / RAM {s.host.ram_pct:F0}%" : "--");
             string yawCard = $"{normHdg:000.0}°";
 
             if (hudDensity == HudDensityMode.Streamlined)
@@ -710,15 +714,14 @@ public class RescueRobotVRHUD : MonoBehaviour
                 string distPill = t.ultrasonic_cm > 0.5f 
                     ? (t.ultrasonic_cm < alertLimit ? $"<color=#FF2A6D>{t.ultrasonic_cm:F0} cm (ใกล้)</color>" : $"<color=#00FF88>{t.ultrasonic_cm:F0} cm (ปลอดภัย)</color>") 
                     : "<color=#70889B>-- cm (NO ECHO)</color>";
-                string tempPill = dispTemp > 0.1f ? $"<color=#00F0FF>{dispTemp:F1}°C ({tempSourceTag})</color>" : "<color=#70889B>--</color>";
                 string hdgPill = $"<color=#00FF88>{normHdg:000}° {GetCompassDirection(normHdg)}</color>";
                 sensorStripText.text =
-                    $"<b>ระยะข้างหน้า:</b> {distPill}   •   <b>อุณหภูมิ:</b> {tempPill}   •   <b>ทิศทาง:</b> {hdgPill}";
+                    $"<b>Ultrasonic:</b> {distPill}   •   <b>BME280:</b> {bmeCard}   •   <b>OLED:</b> {oledCard}   •   <b>ทิศทาง:</b> {hdgPill}";
             }
             else
             {
                 sensorStripText.text =
-                    $"<b>Ultrasonic:</b> {usCard}   |   <b>Thermal:</b> {bmeCard}   |   <b>IMU/Odo:</b> {mpuCard}   |   <b>OLED:</b> {oledCard}   |   <b>Host:</b> {altCard}   |   <b>Fused Yaw:</b> <color=#00F0FF>{yawCard}</color>";
+                    $"<b>Ultrasonic:</b> {usCard}   |   <b>BME280:</b> {bmeCard}   |   <b>MPU6050:</b> {mpuCard}   |   <b>OLED:</b> {oledCard}   |   <b>Host:</b> {altCard}   |   <b>Fused Yaw:</b> <color=#00F0FF>{yawCard}</color>";
             }
         }
 
@@ -812,12 +815,13 @@ public class RescueRobotVRHUD : MonoBehaviour
                 if (hasBme)
                 {
                     envMetricsText.text =
-                        $"<b>อุณหภูมิ:</b> <color=#00F0FF>{t.temp_c:F1}°C</color>   <b>ความชื้น:</b> <color=#00FF88>{t.humidity:F0}%</color>   <b>ความกดอากาศ:</b> <color=#FFD166>{t.pressure_hpa:F0} hPa</color>";
+                        $"<b>BME280 อุณหภูมิ:</b> <color=#00F0FF>{t.temp_c:F1}°C</color>   <b>ความชื้น:</b> <color=#00FF88>{t.humidity:F0}%</color>   <b>ความกดอากาศ:</b> <color=#FFD166>{t.pressure_hpa:F0} hPa</color>   <b>ความสูง:</b> {t.altitude_m:F1}m";
                 }
                 else
                 {
+                    string bmeReason = espOnline ? "NO I2C 0x76" : "WAIT ESP32";
                     envMetricsText.text =
-                        $"<b>อุณหภูมิบอร์ด:</b> <color=#00F0FF>{dispTemp:F1}°C</color>   <b>CPU:</b> <color=#00FF88>{cpuTemp:F1}°C</color>   <b>RAM/Disk:</b> <color=#FFD166>{ramPct:F0}% / {diskPct:F0}%</color>";
+                        $"<b>BME280:</b> <color=#70889B>-- °C / -- % / -- hPa ({bmeReason})</color>   •   <b>Host CPU:</b> {cpuTemp:F1}°C ({ramPct:F0}% RAM)";
                 }
             }
             else
@@ -825,14 +829,15 @@ public class RescueRobotVRHUD : MonoBehaviour
                 if (hasBme)
                 {
                     envMetricsText.text =
-                        $"<b>Pitch:</b> {pitch:F1}°     <b>Roll:</b> {roll:F1}°     <b>Yaw/Hdg:</b> {normHdg:F1}°     <b>Alt:</b> {t.altitude_m:F1} m\n" +
-                        $"<b>Temp:</b> {t.temp_c:F1} °C    <b>Humid:</b> {t.humidity:F0} %    <b>Pressure:</b> {t.pressure_hpa:F0} hPa    <b>Heat Idx:</b> {t.heat_index_c:F1} °C";
+                        $"<b>Pitch:</b> {pitch:F1}°     <b>Roll:</b> {roll:F1}°     <b>Yaw/Hdg:</b> {normHdg:F1}°     <b>BME Alt:</b> {t.altitude_m:F1} m\n" +
+                        $"<b>BME Temp:</b> {t.temp_c:F1} °C    <b>Humid:</b> {t.humidity:F0} %    <b>Pressure:</b> {t.pressure_hpa:F0} hPa    <b>Heat Idx:</b> {t.heat_index_c:F1} °C";
                 }
                 else
                 {
+                    string bmeReason = espOnline ? "NO I2C 0x76" : "WAIT ESP32";
                     envMetricsText.text =
-                        $"<b>Pitch:</b> {pitch:F1}°     <b>Roll:</b> {roll:F1}°     <b>Yaw/Hdg:</b> {normHdg:F1}° [ODO]     <b>Load:</b> {load1m:F2}\n" +
-                        $"<b>Board Temp:</b> {dispTemp:F1} °C    <b>CPU Temp:</b> {cpuTemp:F1} °C    <b>RAM:</b> {ramPct:F0} %    <b>Disk:</b> {diskPct:F0} %";
+                        $"<b>Pitch:</b> {pitch:F1}°     <b>Roll:</b> {roll:F1}°     <b>Yaw/Hdg:</b> {normHdg:F1}° [ODO]     <b>Host CPU/RAM:</b> {cpuTemp:F0}°C / {ramPct:F0}%\n" +
+                        $"<b>BME Temp:</b> -- °C ({bmeReason})    <b>Humid:</b> -- %    <b>Pressure:</b> -- hPa    <b>BME Alt:</b> -- m";
                 }
             }
         }

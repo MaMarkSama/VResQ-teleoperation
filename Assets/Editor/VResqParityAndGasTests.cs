@@ -200,6 +200,48 @@ public static class VResqParityAndGasTests
             Check(!deck.IsOpen && holdButtons.Length == 8 && hasAllKeyControls,
                 "VR.9 VResqWebControlDeck builds 4 D-Pad + 4 Gimbal 360 hold buttons + IR 3W controls and stays closed by default",
                 $"holdButtons={holdButtons.Length}");
+
+            // 7. Direct LAN WebSocket disables system/env HTTP proxy so control link cannot be hijacked
+            using (var directWs = VResqClient.CreateDirectLanWebSocket())
+            {
+                Check(directWs.Options.Proxy == null,
+                    "VR.10 VResqClient.CreateDirectLanWebSocket sets Options.Proxy = null to bypass Windows/env HTTP_PROXY", "");
+            }
+
+            // 8. Async Arm + Lease flow: E-STOP latched gives clear message; pending arm auto-completes on motion_authorized=true
+            client.ConnectManualEndpoint("192.168.1.138:8000", out _);
+            SetPrivateField(client, "_authenticated", true);
+            SetPrivateField(client, "<AssignedWsOwner>k__BackingField", "ws-unity-1");
+            string estopJson = "{\"identity\":{\"node_uid\":\"vresq-node-zero-primary\"},\"esp32_online\":true,\"estop\":true,\"motion_authorized\":false,\"safety\":{\"owner\":null,\"estop_latched\":true},\"telemetry\":{\"temp_c\":30,\"humidity\":50,\"ultrasonic_cm\":40,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90}}";
+            client.ProcessIncomingJsonWithSource(estopJson, false, "192.168.1.138", 8000, VResqNodeRegistry.Shared.ActiveEndpointGeneration);
+            teleop.SetDriveArmed(true);
+            bool estopBlocked = !teleop.DriveArmed && !teleop.PendingArmRequest && teleop.DriveStatus.Contains("E-STOP");
+
+            // 9. Explicit ESP32 offline diagnostic when USB/UART to ESP32 is unplugged
+            string espOfflineJson = "{\"identity\":{\"node_uid\":\"vresq-node-zero-primary\"},\"esp32_online\":false,\"hw_mode\":\"LIVE-HW\",\"estop\":false,\"motion_authorized\":false,\"telemetry\":{\"temp_c\":30,\"humidity\":50,\"ultrasonic_cm\":0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90}}";
+            client.ProcessIncomingJsonWithSource(espOfflineJson, false, "192.168.1.138", 8000, VResqNodeRegistry.Shared.ActiveEndpointGeneration);
+            teleop.SetDriveArmed(true);
+            bool espOfflineReported = !teleop.DriveArmed && !teleop.PendingArmRequest && teleop.DriveStatus.Contains("ESP32");
+            Check(espOfflineReported,
+                "VR.11 SetDriveArmed explicitly diagnoses ESP32 Serial offline when USB/UART is disconnected",
+                $"status='{teleop.DriveStatus}'");
+
+            // 10. Cooperative Web <-> VR Lease Takeover & Polite Release on Disarm
+            string webHoldsLeaseJson = "{\"identity\":{\"node_uid\":\"vresq-node-zero-primary\"},\"esp32_online\":true,\"estop\":false,\"motion_authorized\":true,\"safety\":{\"owner\":\"ws-web-browser\",\"authority\":\"operator\",\"estop_latched\":false},\"telemetry\":{\"temp_c\":30,\"humidity\":50,\"ultrasonic_cm\":40,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90}}";
+            client.ProcessIncomingJsonWithSource(webHoldsLeaseJson, false, "192.168.1.138", 8000, VResqNodeRegistry.Shared.ActiveEndpointGeneration);
+            bool detectsWebOwner = client.ControlHeldByOtherOperator && !client.IsMotionAuthorizedForMe;
+            teleop.SetDriveArmed(true);
+            bool pendingTakeover = !teleop.DriveArmed && teleop.PendingArmRequest && client.ControlLeaseRequested;
+
+            string unityGrantedJson = "{\"identity\":{\"node_uid\":\"vresq-node-zero-primary\"},\"esp32_online\":true,\"estop\":false,\"motion_authorized\":true,\"safety\":{\"owner\":\"ws-unity-1\",\"authority\":\"operator\",\"estop_latched\":false},\"telemetry\":{\"temp_c\":30,\"humidity\":50,\"ultrasonic_cm\":40,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90}}";
+            client.ProcessIncomingJsonWithSource(unityGrantedJson, false, "192.168.1.138", 8000, VResqNodeRegistry.Shared.ActiveEndpointGeneration);
+            bool completedArm = teleop.TryCompletePendingArm(client) && teleop.DriveArmed && !teleop.PendingArmRequest && client.YouHoldControlLease;
+
+            teleop.SetDriveArmed(false);
+            bool politeRelease = !teleop.DriveArmed && !client.ControlLeaseRequested;
+            Check(estopBlocked && detectsWebOwner && pendingTakeover && completedArm && politeRelease,
+                "VR.12 Cooperative Web<->VR lease arbitration: detects Web owner, requests takeover, arms on grant, and releases lease on disarm",
+                $"estop={estopBlocked}, webOwner={detectsWebOwner}, takeover={pendingTakeover}, armed={completedArm}, released={politeRelease}");
         }
         finally
         {
@@ -309,6 +351,26 @@ public static class VResqParityAndGasTests
                   (string)irBad["ir_light"] == "off" && !(bool)irBad["ir_night_enhance"],
                 "GIMBAL.3 BuildIrNightVisionPayload sanitizes 3W IR light modes and CLAHE enhance toggle",
                 $"irOn={irOn.ToString(Formatting.None)}");
+
+            // GIMBAL.4: Unified IR System ON/OFF/AUTO payload & live state.ir deserialization
+            var irAutoWs = JObject.Parse(VResqClient.BuildIrSystemControlPayload("auto", "green_nvg", autoCoupleEnhance: false, includeWsType: true));
+            var irSanitized = JObject.Parse(VResqClient.BuildIrSystemControlPayload("BOGUS", "BOGUS_VIS", autoCoupleEnhance: true, includeWsType: false));
+            string irStateJson = "{\"identity\":{\"node_uid\":\"" + uid + "\"},\"ir\":{\"ir_system_mode\":\"auto\",\"ir_light\":\"auto\",\"ir_light_active\":true,\"ir_night_enhance\":true,\"ir_vision_mode\":\"green_nvg\",\"mean_luma\":24.5,\"ir_continuous_on_s\":42.0,\"ir_thermal_warning\":false,\"esp32_ir_supported\":true},\"telemetry\":{\"temp_c\":32.0,\"humidity\":55.0,\"ultrasonic_cm\":80.0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90}}";
+            bool okIrState = client.ProcessIncomingJsonWithSource(irStateJson, false, "192.168.1.122", 8000, gen);
+            Check(okIrState &&
+                  (string)irAutoWs["type"] == "ir_control" &&
+                  (string)irAutoWs["mode"] == "auto" &&
+                  (string)irAutoWs["ir_vision_mode"] == "green_nvg" &&
+                  !(bool)irAutoWs["auto_couple_enhance"] &&
+                  (string)irSanitized["mode"] == "off" &&
+                  (string)irSanitized["ir_vision_mode"] == "off" &&
+                  client.LatestState.ir != null &&
+                  client.LatestState.ir.ir_system_mode == "auto" &&
+                  client.LatestState.ir.ir_light_active &&
+                  client.LatestState.ir.ir_vision_mode == "green_nvg" &&
+                  Mathf.Abs(client.LatestState.ir.mean_luma - 24.5f) < 0.2f,
+                "GIMBAL.4 Unified IR System ON/OFF/AUTO payload & live RobotStateSnapshot.ir telemetry roundtrip",
+                $"irMode={client.LatestState.ir?.ir_system_mode}, active={client.LatestState.ir?.ir_light_active}");
         }
         finally
         {

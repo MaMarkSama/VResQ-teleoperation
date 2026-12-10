@@ -40,6 +40,7 @@ namespace VResQ.HMI
         public TextMeshProUGUI aiToggleLabel;
 
         private bool _aiEnabled = true;
+        private bool _wasPendingArm = false;
         private float _nextUiRefreshAt = 0f;
 
         public bool IsDrawerOpen => drawerRoot != null && drawerRoot.activeSelf;
@@ -189,20 +190,38 @@ namespace VResQ.HMI
             var hmi = VResqHMIFeedback.Instance;
 
             bool armed = teleop != null && teleop.DriveArmed;
-            bool estop = client != null && client.LatestState != null && client.LatestState.estop;
-            bool auth = client != null && client.LatestState != null && client.LatestState.motion_authorized;
+            bool pendingArm = teleop != null && teleop.PendingArmRequest;
+            bool estop = client != null && client.LatestState != null && (client.LatestState.estop || (client.LatestState.safety != null && client.LatestState.safety.estop_latched));
+            bool auth = client != null && client.IsMotionAuthorizedForMe;
+            bool otherHolds = client != null && client.ControlHeldByOtherOperator;
+            bool isSim = client != null && client.LatestState != null && (client.LatestState.hw_mode == "SIM" || client.LatestState.hw_mode == "UNITY-SIM");
+            bool espReady = client != null && client.LatestState != null && (client.LatestState.esp32_online || isSim);
+
+            if (_wasPendingArm && armed)
+            {
+                VResqHMIFeedback.Instance?.ShowToast("DRIVE ARMED", "Control lease granted — joystick / D-Pad / Quest active", new Color(0.1f, 1f, 0.55f), 2.5f);
+            }
+            _wasPendingArm = pendingArm;
 
             if (quickArmBackground != null)
             {
                 quickArmBackground.color = estop
                     ? new Color(0.68f, 0.08f, 0.14f, 0.96f)
-                    : (armed ? new Color(0.04f, 0.48f, 0.28f, 0.96f) : new Color(0.18f, 0.24f, 0.30f, 0.95f));
+                    : (armed ? new Color(0.04f, 0.48f, 0.28f, 0.96f)
+                    : (pendingArm ? new Color(0.05f, 0.38f, 0.52f, 0.96f)
+                    : (otherHolds ? new Color(0.36f, 0.16f, 0.52f, 0.96f)
+                    : (!espReady && client != null && client.IsConnected ? new Color(0.46f, 0.28f, 0.06f, 0.95f)
+                    : new Color(0.18f, 0.24f, 0.30f, 0.95f)))));
             }
             if (quickArmLabel != null)
             {
                 quickArmLabel.text = estop
                     ? "E-STOP LATCHED\n[CLICK TO RESET]"
-                    : (armed ? "DRIVE ARMED\n[CLICK / L3 DISARM]" : "DRIVE DISARMED\n[CLICK / L3 ARM]");
+                    : (armed ? "DRIVE ARMED\n[CLICK / L3 DISARM]"
+                    : (pendingArm ? "TAKING LEASE...\n[PLEASE WAIT]"
+                    : (!espReady && client != null && client.IsConnected ? "ESP32 OFFLINE\n[CHECK USB/UART]"
+                    : (otherHolds ? "WEB/OTHER ACTIVE\n[CLICK TAKEOVER]"
+                    : "DRIVE DISARMED\n[CLICK / L3 ARM]"))));
             }
 
             // Always-visible Hand & HMI Interlock Ribbon
@@ -308,6 +327,10 @@ namespace VResQ.HMI
             {
                 hmi?.PlayArmChime();
                 hmi?.ShowToast("DRIVE ARMED", "Joystick & Hand-Drive active — live control unlocked", new Color(0.1f, 1f, 0.55f), 2.8f);
+            }
+            else if (arm && teleop.PendingArmRequest)
+            {
+                hmi?.ShowToast("TAKING CONTROL LEASE...", teleop.DriveStatus, new Color(0f, 0.92f, 1f), 2.0f);
             }
             else if (!arm)
             {

@@ -87,12 +87,12 @@ VRESQ_IR_NIGHT_ENHANCE=1
 
 Run these commands from PowerShell on your PC (enter each node's SSH password when prompted):
 
-### 1) Deploy updated backend & Web UI to Node Zero (`sunday@192.168.1.138`)
+### 1) Deploy updated backend & Web UI to Node Zero (`sunday@192.168.1.144`)
 ```powershell
 cd D:\Desktop\vresq_node_zero
-scp jetson\app.py jetson\analytics.py jetson\active_vision.py jetson\camera_stream.py jetson\protocol.py sunday@192.168.1.138:~/vresq_node_zero/jetson/
-scp jetson\static\index.html jetson\static\style.css jetson\static\app.js jetson\static\protocol.html jetson\static\protocol.js jetson\static\unified_operation_v3.js sunday@192.168.1.138:~/vresq_node_zero/jetson/static/
-ssh sunday@192.168.1.138 "sudo systemctl restart vresq-node-zero 2>/dev/null || pkill -f 'uvicorn|app.py'"
+scp jetson\app.py jetson\analytics.py jetson\active_vision.py jetson\camera_stream.py jetson\protocol.py jetson\serial_bridge.py sunday@192.168.1.144:~/vresq_node_zero/jetson/
+scp jetson\static\index.html jetson\static\style.css jetson\static\app.js jetson\static\protocol.html jetson\static\protocol.js jetson\static\unified_operation_v3.js sunday@192.168.1.144:~/vresq_node_zero/jetson/static/
+ssh sunday@192.168.1.144 "sudo systemctl restart vresq-node-zero 2>/dev/null || pkill -f 'uvicorn|app.py'"
 ```
 
 ### 2) Deploy updated backend & Pi IR Camera stream to Node One (`pi@192.168.1.122`)
@@ -103,12 +103,12 @@ scp jetson\static\index.html jetson\static\style.css jetson\static\app.js jetson
 ssh pi@192.168.1.122 "rpicam-hello --list-cameras 2>/dev/null || libcamera-hello --list-cameras; sudo systemctl restart vresq-node-one 2>/dev/null || pkill -f 'uvicorn|app.py'"
 ```
 
-### 3) Deploy updated backend & Web UI to Node Two (`sunnyonday@192.168.1.123`)
+### 3) Deploy updated backend & Web UI to Node Two (`sunnyonday@192.168.1.138`)
 ```powershell
 cd D:\Desktop\vresq_node_zero
-scp jetson\app.py jetson\analytics.py jetson\active_vision.py jetson\camera_stream.py jetson\protocol.py sunnyonday@192.168.1.123:~/vresq_node_two/jetson/
-scp jetson\static\index.html jetson\static\style.css jetson\static\app.js jetson\static\protocol.html jetson\static\protocol.js jetson\static\unified_operation_v3.js sunnyonday@192.168.1.123:~/vresq_node_two/jetson/static/
-ssh sunnyonday@192.168.1.123 "sudo systemctl restart vresq-node-two 2>/dev/null || pkill -f 'uvicorn|app.py'"
+scp jetson\app.py jetson\analytics.py jetson\active_vision.py jetson\camera_stream.py jetson\protocol.py jetson\serial_bridge.py sunnyonday@192.168.1.138:~/vresq_node_two/jetson/
+scp jetson\static\index.html jetson\static\style.css jetson\static\app.js jetson\static\protocol.html jetson\static\protocol.js jetson\static\unified_operation_v3.js sunnyonday@192.168.1.138:~/vresq_node_two/jetson/static/
+ssh sunnyonday@192.168.1.138 "sudo systemctl restart vresq-node-two 2>/dev/null || pkill -f 'uvicorn|app.py'"
 ```
 
 *(Note: verify the remote directory name on each node first if your service lives in a different folder, e.g. `~/vresq_node_zero`.)*

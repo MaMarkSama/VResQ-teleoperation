@@ -66,11 +66,14 @@ namespace VResQ.Control
         private float _lastSendTime = 0f;
         private bool _wasMoving = false;
         public bool DriveArmed { get; private set; }
+        public bool PendingArmRequest { get; private set; }
         public bool NeutralRequired { get; private set; }
         public string DriveStatus { get; private set; } = "DISARMED";
         public Vector2 VirtualDriveInput { get; private set; }
         public bool VirtualDriveActive { get; private set; }
         private string armedTarget;
+        private float _pendingArmDeadline = 0f;
+        private bool _pendingArmSwitchToLive = false;
 
         private float _nextObstacleHapticAt = 0f;
 
@@ -104,6 +107,12 @@ namespace VResQ.Control
 
         public void SetDriveArmed(bool armed)
         {
+            bool wasArmedOrPending = DriveArmed || PendingArmRequest;
+            if (!armed)
+            {
+                PendingArmRequest = false;
+                _pendingArmSwitchToLive = false;
+            }
             if (armed && Camera.main != null && Camera.main.GetComponent<VResqHeadsetPassthrough>()?.Isolated == true)
             { DriveStatus = "Cannot arm during headset-only test"; return; }
             var client = GetComponent<VResqClient>() != null ? GetComponent<VResqClient>() : VResqClient.Instance;
@@ -112,33 +121,118 @@ namespace VResQ.Control
                 var regNode = client.ActiveRegistryEntry;
                 if (regNode != null && (regNode.hasDuplicateUidConflict || regNode.state == VResqNodeState.IdentityMismatch))
                 {
+                    PendingArmRequest = false;
                     DriveStatus = "Cannot arm: " + (regNode.hasDuplicateUidConflict ? "duplicate_uid_conflict" : "identity_mismatch");
                     if (Application.isPlaying) VResQ.HMI.VResqHMIFeedback.Instance?.PlayWarningPulse();
                     return;
                 }
-                if (client.ControlAuthenticated && !client.ControlLeaseRequested)
+                if (client.LatestState != null && (client.LatestState.estop || (client.LatestState.safety != null && client.LatestState.safety.estop_latched)))
                 {
-                    client.RequestControlLease();
+                    PendingArmRequest = false;
+                    DriveStatus = "Cannot arm: E-STOP latched — click RESET ESTOP [G] first";
+                    if (Application.isPlaying) VResQ.HMI.VResqHMIFeedback.Instance?.PlayWarningPulse();
+                    return;
+                }
+                bool isSim = client.LatestState != null && (client.LatestState.hw_mode == "SIM" || client.LatestState.hw_mode == "UNITY-SIM");
+                if (client.LatestState != null && !client.LatestState.motion_authorized && !client.LatestState.esp32_online && !isSim)
+                {
+                    PendingArmRequest = false;
+                    DriveStatus = "Cannot arm: ESP32 Serial offline — check USB/UART cable";
+                    if (Application.isPlaying) VResQ.HMI.VResqHMIFeedback.Instance?.PlayWarningPulse();
+                    return;
+                }
+                if (client.ControlAuthenticated && (!client.ControlLeaseRequested || !client.IsMotionAuthorizedForMe))
+                {
+                    client.RequestControlLease(takeover: true);
+                    if (!client.IsMotionAuthorizedForMe)
+                    {
+                        PendingArmRequest = true;
+                        _pendingArmDeadline = Time.unscaledTime + 2.5f;
+                        var ops = GetComponent<VResqOperationsPanel>();
+                        _pendingArmSwitchToLive = ops != null && ops.ActiveTab == "Controls";
+                        armedTarget = client.robotIp + ":" + client.port;
+                        DriveStatus = client.ControlHeldByOtherOperator
+                            ? "TAKING OVER LEASE FROM WEB/OTHER OPERATOR..."
+                            : "REQUESTING CONTROL LEASE...";
+                        return;
+                    }
                 }
             }
-            if (armed && (client == null || !client.ControlAuthenticated || client.LatestState == null || !client.LatestState.motion_authorized || client.StateAgeSeconds > 1.2f))
+            if (armed && (client == null || !client.ControlAuthenticated || client.LatestState == null || !client.IsMotionAuthorizedForMe || client.StateAgeSeconds > 1.2f))
             {
-                DriveStatus = "Cannot arm: link / lease / safety / telemetry unavailable";
+                PendingArmRequest = false;
+                if (client == null || string.IsNullOrEmpty(client.robotIp))
+                    DriveStatus = "Cannot arm: no robot selected";
+                else if (!client.ControlAuthenticated)
+                    DriveStatus = string.IsNullOrEmpty(client.LastWebSocketError)
+                        ? "Cannot arm: WebSocket not authenticated"
+                        : "Cannot arm: WS error (" + client.LastWebSocketError + ")";
+                else if (client.ControlHeldByOtherOperator)
+                    DriveStatus = "Cannot arm: another operator is actively moving the robot";
+                else if (client.StateAgeSeconds > 1.2f)
+                    DriveStatus = "Cannot arm: telemetry stale (>1.2s)";
+                else
+                    DriveStatus = "Cannot arm: link / lease / safety / telemetry unavailable";
                 if (Application.isPlaying) VResQ.HMI.VResqHMIFeedback.Instance?.PlayWarningPulse();
                 return;
             }
+            PendingArmRequest = false;
             bool changed = DriveArmed != armed;
             DriveArmed = armed;
             NeutralRequired = armed;
             if (!armed) ClearVirtualDrive();
             armedTarget = client != null ? client.robotIp + ":" + client.port : "";
             DriveStatus = armed ? "ARMED - release stick to neutral" : "DISARMED";
+            if (armed && _pendingArmSwitchToLive)
+            {
+                _pendingArmSwitchToLive = false;
+                GetComponent<VResqOperationsPanel>()?.Show("Live");
+            }
             if (Application.isPlaying && changed)
             {
                 if (armed) VResQ.HMI.VResqHMIFeedback.Instance?.PlayArmChime();
                 else VResQ.HMI.VResqHMIFeedback.Instance?.PlayDisarmChime();
             }
-            if (!armed) { _wasMoving = false; client?.StopOperatorMotion(); client?.SendDriveCommand(0, 0, currentServoDeg, speedScale); }
+            if (!armed)
+            {
+                _wasMoving = false;
+                client?.StopOperatorMotion();
+                client?.SendDriveCommand(0, 0, currentServoDeg, speedScale);
+                if (wasArmedOrPending)
+                    client?.ReleaseControlLeaseOnDisarm();
+            }
+        }
+
+        public bool TryCompletePendingArm(VResqClient activeClient)
+        {
+            if (!PendingArmRequest) return false;
+            if (activeClient == null || armedTarget != activeClient.robotIp + ":" + activeClient.port)
+            {
+                PendingArmRequest = false;
+                DriveStatus = "DISARMED";
+                return false;
+            }
+            if (activeClient.LatestState != null && (activeClient.LatestState.estop || (activeClient.LatestState.safety != null && activeClient.LatestState.safety.estop_latched)))
+            {
+                PendingArmRequest = false;
+                DriveStatus = "Cannot arm: E-STOP latched — click RESET ESTOP [G] first";
+                return false;
+            }
+            if (Time.unscaledTime > _pendingArmDeadline)
+            {
+                PendingArmRequest = false;
+                DriveStatus = activeClient.ControlHeldByOtherOperator
+                    ? "Arm blocked — other operator is actively driving"
+                    : "Arm timed out — check lease / E-STOP / ESP32 link";
+                return false;
+            }
+            if (activeClient.ControlAuthenticated && activeClient.LatestState != null &&
+                activeClient.IsMotionAuthorizedForMe && activeClient.StateAgeSeconds <= 1.2f)
+            {
+                SetDriveArmed(true);
+                return DriveArmed;
+            }
+            return false;
         }
 
         private void OnApplicationFocus(bool focus) { if (!focus) { ClearVirtualDrive(); SetDriveArmed(false); } }
@@ -492,7 +586,19 @@ namespace VResQ.Control
                 if (kb.eKey.isPressed) _servoFloatDeg = Mathf.Clamp(_servoFloatDeg + 55f * Time.deltaTime, 20f, 160f);
 
                 if (kb.bKey.isPressed) buzzer = true;
-                if (kb.spaceKey.wasPressedThisFrame) { estop = true; SetDriveArmed(false); }
+                // Spacebar = Safe Brake & Disarm (matches Web Dashboard [SPC] brake without latching persistent hardware E-STOP)
+                if (kb.spaceKey.wasPressedThisFrame)
+                {
+                    ClearVirtualDrive();
+                    SetDriveArmed(false);
+                    VResqClient.Instance?.StopOperatorMotion();
+                }
+                // End or Backspace = Explicit Latched Emergency Stop
+                if (kb.endKey.wasPressedThisFrame || kb.backspaceKey.wasPressedThisFrame)
+                {
+                    estop = true;
+                    SetDriveArmed(false);
+                }
                 if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed) gripOrShift = true;
 
                 // Enter or L: ARM / DISARM Drive
@@ -510,6 +616,17 @@ namespace VResQ.Control
                     VResqClient.Instance?.ResetEstop();
                     VResQ.HMI.VResqHMIFeedback.Instance?.PlayArmChime();
                     VResQ.HMI.VResqHMIFeedback.Instance?.ShowToast("RESET E-STOP [G]", "Clearing E-STOP latch on active robot", new Color(0.1f, 1f, 0.55f), 2.2f);
+                }
+                // I: Cycle CSI Infrared + 3W IR Illuminator System (OFF -> ON -> AUTO)
+                if (kb.iKey.wasPressedThisFrame && VResqClient.Instance != null)
+                {
+                    string nextIr = VResqClient.Instance.CycleIrSystemMode();
+                    Color irColor = nextIr == "on" ? new Color(1f, 0.25f, 0.4f)
+                        : (nextIr == "auto" ? new Color(1f, 0.78f, 0.18f) : new Color(0.75f, 0.85f, 0.92f));
+                    VResQ.HMI.VResqHMIFeedback.Instance?.ShowToast(
+                        $"INFRARED SYSTEM: {nextIr.ToUpperInvariant()} [I]",
+                        "CSI IR Camera + 2x 3W IR Illuminator (ESP32 GPIO2)",
+                        irColor, 2.2f);
                 }
                 // O: Toggle Special Ops & Hand Gesture Command Drawer
                 if (kb.oKey.wasPressedThisFrame)
@@ -585,6 +702,7 @@ namespace VResQ.Control
 
             currentServoDeg = Mathf.RoundToInt(_servoFloatDeg);
             var activeClient = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
+            if (PendingArmRequest) TryCompletePendingArm(activeClient);
             var operations = GetComponent<VResqOperationsPanel>();
             bool handMode = handGestures != null && handGestures.isActiveAndEnabled &&
                 handGestures.handGesturesEnabled && handGestures.handDriveEnabled;
@@ -604,13 +722,14 @@ namespace VResQ.Control
             bool menuOpen = (operations != null && operations.ActiveTab != "Live") ||
                             (operatorHud != null && operatorHud.settingsModalRoot != null && operatorHud.settingsModalRoot.activeSelf);
             if (DriveArmed && (menuOpen || !Application.isFocused || activeClient == null || !activeClient.ControlAuthenticated ||
-                activeClient.StateAgeSeconds > 1.2f || activeClient.LatestState == null || !activeClient.LatestState.motion_authorized ||
+                activeClient.StateAgeSeconds > 1.2f || activeClient.LatestState == null || !activeClient.IsMotionAuthorizedForMe ||
                 armedTarget != activeClient.robotIp + ":" + activeClient.port ||
                 (handMode ? !handGestures.LeftTracked : quest != null && quest.LostControllers))) SetDriveArmed(false);
             bool handsReleased = !handMode || (handGestures.LeftTracked &&
                 handGestures.LeftPose != HandGesturePose.None && handGestures.LeftPose != HandGesturePose.Fist &&
                 handGestures.RightPose != HandGesturePose.Pinch);
             if (NeutralRequired && handsReleased && Mathf.Abs(linear) < .01f && Mathf.Abs(angular) < .01f) NeutralRequired = false;
+            bool attemptedStickWhileArmed = DriveArmed && !NeutralRequired && (Mathf.Abs(linear) > 0.05f || Mathf.Abs(angular) > 0.05f);
             if (!DriveArmed || NeutralRequired || menuOpen) { linear = 0; angular = 0; buzzer = false; }
             if (DriveArmed) DriveStatus = NeutralRequired ? "ARMED - release stick to neutral" : "ARMED";
 
@@ -623,6 +742,8 @@ namespace VResQ.Control
             isDeadmanActive = (!requireDeadmanSwitch && !(questActive && questGripReq)) || gripOrShift;
             if (!isDeadmanActive)
             {
+                if (attemptedStickWhileArmed && questActive && questGripReq)
+                    DriveStatus = "ARMED — HOLD LEFT GRIP + STICK TO DRIVE";
                 linear = 0f;
                 angular = 0f;
             }

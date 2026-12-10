@@ -39,6 +39,19 @@ namespace VResQ.Core
         public bool IsConnected => isConnected;
         public bool ControlAuthenticated => _authenticated;
         public bool ControlLeaseRequested { get; private set; }
+        public string AssignedWsOwner { get; private set; } = "";
+        public bool YouHoldControlLease =>
+            !string.IsNullOrEmpty(AssignedWsOwner) &&
+            _latestState?.safety != null &&
+            string.Equals(_latestState.safety.owner, AssignedWsOwner, StringComparison.Ordinal);
+        public bool ControlHeldByOtherOperator =>
+            _latestState?.safety != null &&
+            !string.IsNullOrEmpty(_latestState.safety.owner) &&
+            !string.Equals(_latestState.safety.owner, "held", StringComparison.Ordinal) &&
+            !string.IsNullOrEmpty(AssignedWsOwner) &&
+            !string.Equals(_latestState.safety.owner, AssignedWsOwner, StringComparison.Ordinal);
+        public bool IsMotionAuthorizedForMe =>
+            _latestState != null && _latestState.motion_authorized && !ControlHeldByOtherOperator;
         public float StateAgeSeconds => _lastStateReceivedRealtime > 0 ? Time.realtimeSinceStartup - _lastStateReceivedRealtime : float.PositiveInfinity;
         public int OperatorCommandsSent { get; private set; }
         public string LastCommandStatus { get; private set; } = "No operator command";
@@ -92,7 +105,9 @@ namespace VResQ.Core
         private float _leaseTimer;
         private volatile bool _authenticated;
         private int _connectionGeneration;
+        private int _boundWsRegistryGen = -1;
         private string _operatorToken;
+        public string LastWebSocketError { get; private set; } = "";
 
         private void Awake()
         {
@@ -155,10 +170,14 @@ namespace VResQ.Core
             if (_authenticated && ControlLeaseRequested && _leaseTimer >= 0.3f)
             {
                 _leaseTimer = 0f;
-                bool needAcquire = _latestState == null || (!_latestState.motion_authorized && !_latestState.estop);
-                _ = SendRawJsonAsync(needAcquire
-                    ? "{\"type\":\"lease\",\"ttl_s\":1.0}"
-                    : "{\"type\":\"renew\",\"ttl_s\":0.75}");
+                bool estopActive = _latestState != null && (_latestState.estop || (_latestState.safety != null && _latestState.safety.estop_latched));
+                if (!estopActive)
+                {
+                    bool needAcquire = _latestState == null || !IsMotionAuthorizedForMe;
+                    _ = SendRawJsonAsync(needAcquire
+                        ? "{\"type\":\"lease\",\"ttl_s\":1.2,\"takeover\":true}"
+                        : "{\"type\":\"renew\",\"ttl_s\":1.2}");
+                }
             }
 
             // 1. Periodic Swarm API Poll every 2.5 seconds
@@ -241,7 +260,9 @@ namespace VResQ.Core
         public void Disconnect()
         {
             _connectionGeneration++;
+            _boundWsRegistryGen = -1;
             _authenticated = false;
+            AssignedWsOwner = "";
             ControlLeaseRequested = false;
             GetComponent<VResQ.Control.VResqTeleopController>()?.SetDriveArmed(false);
             VResqNodeRegistry.Shared.RevokeControlLease("client_disconnect");
@@ -286,22 +307,65 @@ namespace VResQ.Core
 
         private void HandleDiscoveredFleet(List<DiscoveredRobot> fleet)
         {
-            if (isConnected || string.IsNullOrEmpty(selectedNodeUid)) return;
-            var regNode = VResqNodeRegistry.Shared.GetNode(selectedNodeUid);
-            if (regNode != null && (regNode.hasDuplicateUidConflict || regNode.state == VResqNodeState.IdentityMismatch))
+            if (fleet == null || fleet.Count == 0) return;
+
+            var cfg = VResqFrameworkConfig.Instance;
+            if (cfg != null)
             {
-                LastCommandStatus = "Auto-reconnect blocked: " + (regNode.hasDuplicateUidConflict ? regNode.conflictReason : "identity_mismatch");
+                var merged = new List<RobotNodeEndpoint>(cfg.Profile.fleetNodes ?? Array.Empty<RobotNodeEndpoint>());
+                foreach (var d in fleet)
+                {
+                    if (d == null || string.IsNullOrEmpty(d.ipAddress)) continue;
+                    var reg = !string.IsNullOrEmpty(d.nodeUid) ? VResqNodeRegistry.Shared.GetNode(d.nodeUid) : null;
+                    if (reg != null && (reg.hasDuplicateUidConflict || reg.state == VResqNodeState.IdentityMismatch)) continue;
+                    VResqAutoDiscovery.MergeEndpoint(merged, d);
+                }
+                if (merged.Count > 0)
+                {
+                    cfg.Profile.fleetNodes = merged.ToArray();
+                    OnFleetUpdated?.Invoke();
+                }
+            }
+
+            if (isConnected) return;
+
+            if (!string.IsNullOrEmpty(selectedNodeUid))
+            {
+                var regNode = VResqNodeRegistry.Shared.GetNode(selectedNodeUid);
+                if (regNode != null && (regNode.hasDuplicateUidConflict || regNode.state == VResqNodeState.IdentityMismatch))
+                {
+                    LastCommandStatus = "Auto-reconnect blocked: " + (regNode.hasDuplicateUidConflict ? regNode.conflictReason : "identity_mismatch");
+                    return;
+                }
+                var recovered = fleet.Find(n => n.nodeUid == selectedNodeUid);
+                if (recovered != null && (robotIp != recovered.ipAddress || port != recovered.port))
+                    SwitchRobot(recovered.ipAddress, recovered.port);
                 return;
             }
-            var recovered = fleet.Find(n => n.nodeUid == selectedNodeUid);
-            if (recovered != null && (robotIp != recovered.ipAddress || port != recovered.port))
-                SwitchRobot(recovered.ipAddress, recovered.port);
+
+            if (Application.isPlaying && connectOnStart && !operatorSelectedEndpoint && string.IsNullOrEmpty(robotIp))
+            {
+                DiscoveredRobot best = fleet.Find(n => n != null && !string.IsNullOrEmpty(n.role) &&
+                    (n.role.IndexOf("dashboard", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     n.role.IndexOf("leader", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                     n.robotId == 1));
+                if (best == null) best = fleet.Find(n => n != null && !string.IsNullOrEmpty(n.ipAddress));
+                if (best != null)
+                {
+                    var reg = !string.IsNullOrEmpty(best.nodeUid) ? VResqNodeRegistry.Shared.GetNode(best.nodeUid) : null;
+                    if (reg == null || (!reg.hasDuplicateUidConflict && reg.state != VResqNodeState.IdentityMismatch))
+                    {
+                        SwitchRobot(best.ipAddress, best.port > 0 ? best.port : 8000);
+                        operatorSelectedEndpoint = false;
+                    }
+                }
+            }
         }
         /// <summary>
-        /// Explicitly requests backend motion control lease on the currently viewed node.
+        /// Explicitly requests backend motion control lease on the currently viewed node (with cooperative idle takeover).
         /// Blocked if canonical registry detects duplicate_uid_conflict or identity_mismatch.
         /// </summary>
-        public bool RequestControlLease()
+        public bool RequestControlLease(bool takeover = true)
         {
             var regEntry = ActiveRegistryEntry;
             if (regEntry != null && (regEntry.hasDuplicateUidConflict || regEntry.state == VResqNodeState.IdentityMismatch))
@@ -313,12 +377,24 @@ namespace VResQ.Core
             ControlLeaseRequested = true;
             if (_authenticated && _webSocket != null && _webSocket.State == WebSocketState.Open)
             {
-                _ = SendRawJsonAsync("{\"type\":\"lease\",\"ttl_s\":1.0}");
+                string tk = takeover ? "true" : "false";
+                _ = SendRawJsonAsync($"{{\"type\":\"lease\",\"ttl_s\":1.2,\"takeover\":{tk}}}");
                 LastCommandStatus = "Control lease requested on " + robotIp + ":" + port;
                 return true;
             }
             LastCommandStatus = "Control lease queued (awaiting authenticated WebSocket)";
             return false;
+        }
+
+        public void ReleaseControlLeaseOnDisarm()
+        {
+            if (!ControlLeaseRequested) return;
+            ControlLeaseRequested = false;
+            VResqNodeRegistry.Shared.RevokeControlLease("operator_disarmed");
+            if (_authenticated && _webSocket != null && _webSocket.State == WebSocketState.Open)
+            {
+                _ = SendRawJsonAsync("{\"type\":\"release\"}");
+            }
         }
 
         /// <summary>
@@ -464,8 +540,8 @@ namespace VResQ.Core
                     return;
                 }
                 var controller = GetComponent<VResQ.Control.VResqTeleopController>();
-                if (controller == null || !controller.DriveArmed || controller.NeutralRequired || StateAgeSeconds > 1.2f || !LatestState.motion_authorized)
-                { LastCommandStatus = "Rejected locally: disarmed / neutral / stale / safety"; return; }
+                if (controller == null || !controller.DriveArmed || controller.NeutralRequired || StateAgeSeconds > 1.2f || !IsMotionAuthorizedForMe)
+                { LastCommandStatus = "Rejected locally: disarmed / neutral / stale / lease"; return; }
             }
 
             _controlSequence++;
@@ -487,11 +563,18 @@ namespace VResQ.Core
 
         public void ResetEstop()
         {
-            if (!_authenticated) { LastCommandStatus = "Reset requires operator authentication"; return; }
-            string json = "{\"type\":\"estop_reset\"}";
-            if (_webSocket != null && _webSocket.State == WebSocketState.Open)
+            if (_authenticated && _webSocket != null && _webSocket.State == WebSocketState.Open)
             {
-                _ = SendOperatorJsonAsync(json, "E-stop reset request");
+                _ = SendOperatorJsonAsync("{\"type\":\"estop_reset\"}", "E-stop reset request");
+                _ = SendRawJsonAsync(ControlLeaseRequested ? "{\"type\":\"lease\",\"ttl_s\":1.0}" : "{\"type\":\"ping\"}");
+            }
+            else if (!string.IsNullOrWhiteSpace(robotIp))
+            {
+                _ = PostJsonEndpointAsync("/api/estop/reset", "{}", "E-stop reset (HTTP)");
+            }
+            else
+            {
+                LastCommandStatus = "Reset requires connected robot";
             }
         }
 
@@ -520,7 +603,7 @@ namespace VResQ.Core
                     return;
                 }
                 var controller = GetComponent<VResQ.Control.VResqTeleopController>();
-                if (controller == null || !controller.DriveArmed || StateAgeSeconds > 1.2f || !LatestState.motion_authorized)
+                if (controller == null || !controller.DriveArmed || StateAgeSeconds > 1.2f || !IsMotionAuthorizedForMe)
                 { LastCommandStatus = "Motion action requires armed, fresh, authorized control"; return; }
             }
             Debug.Log($"<color=yellow>[VResQ Action]</color> Sending action: {action}");
@@ -619,13 +702,23 @@ namespace VResQ.Core
                 return;
             }
             var controller = GetComponent<VResQ.Control.VResqTeleopController>();
-            if (!_authenticated || controller == null || !controller.DriveArmed || StateAgeSeconds > 1.2f || LatestState == null || !LatestState.motion_authorized)
+            if (!_authenticated || controller == null || !controller.DriveArmed || StateAgeSeconds > 1.2f || LatestState == null || !IsMotionAuthorizedForMe)
             {
                 LastCommandStatus = "Motor test blocked: requires armed, fresh, authorized control";
                 return;
             }
-            string path = BuildMotorTestPath(pattern, pwm, seconds);
-            _ = PostJsonEndpointAsync(path, "{}", "motor_test " + (string.IsNullOrEmpty(pattern) ? "both" : pattern));
+            string p = (pattern ?? "both").Trim().ToLowerInvariant();
+            if (p != "left" && p != "right" && p != "both") p = "both";
+            int safePwm = Mathf.Clamp(pwm, 60, 220);
+            float safeSec = Mathf.Clamp(seconds, 0.15f, 1.0f);
+            if (_webSocket != null && _webSocket.State == WebSocketState.Open)
+            {
+                string wsJson = $"{{\"type\":\"motor_test\",\"pattern\":\"{p}\",\"pwm\":{safePwm},\"seconds\":{safeSec.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)}}}";
+                _ = SendOperatorJsonAsync(wsJson, "motor_test " + p);
+                return;
+            }
+            string path = BuildMotorTestPath(p, safePwm, safeSec);
+            _ = PostJsonEndpointAsync(path, "{}", "motor_test " + p);
         }
 
         public void SendAiConfigCommand(bool enabled) => SendAiConfigCommand(enabled, enabled ? "jetson" : "off", -1f);
@@ -682,6 +775,69 @@ namespace VResQ.Core
             }
             string payload = BuildGimbalJogPayload(panVel, tiltVel, stop, dtSec);
             _ = PostJsonEndpointAsync("/api/vision/command", payload, stop ? "Gimbal STOP" : $"Gimbal JOG ({panVel:F1},{tiltVel:F1})");
+        }
+
+        private string _lastIrSystemMode = "off";
+        private string _lastIrVisionMode = "off";
+
+        public static string BuildIrSystemControlPayload(string mode, string irVisionMode = null, bool autoCoupleEnhance = true, bool includeWsType = false)
+        {
+            var body = new Newtonsoft.Json.Linq.JObject();
+            if (includeWsType) body["type"] = "ir_control";
+            if (!string.IsNullOrEmpty(mode))
+            {
+                string m = mode.Trim().ToLowerInvariant();
+                if (m != "off" && m != "on" && m != "auto") m = "off";
+                body["mode"] = m;
+            }
+            if (!string.IsNullOrEmpty(irVisionMode))
+            {
+                string vm = irVisionMode.Trim().ToLowerInvariant();
+                if (vm != "off" && vm != "mono_clahe" && vm != "green_nvg") vm = "off";
+                body["ir_vision_mode"] = vm;
+            }
+            body["auto_couple_enhance"] = autoCoupleEnhance;
+            return body.ToString(Newtonsoft.Json.Formatting.None);
+        }
+
+        public void SendIrSystemCommand(string mode, string irVisionMode = null, bool autoCoupleEnhance = true)
+        {
+            if (string.IsNullOrWhiteSpace(robotIp))
+            {
+                LastCommandStatus = "IR system command requires connected robot";
+                return;
+            }
+            if (!string.IsNullOrEmpty(mode)) _lastIrSystemMode = mode.Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(irVisionMode)) _lastIrVisionMode = irVisionMode.Trim().ToLowerInvariant();
+
+            if (_webSocket != null && _webSocket.State == WebSocketState.Open && _authenticated)
+            {
+                string wsJson = BuildIrSystemControlPayload(mode, irVisionMode, autoCoupleEnhance, includeWsType: true);
+                _ = SendRawJsonAsync(wsJson);
+            }
+            string httpPayload = BuildIrSystemControlPayload(mode, irVisionMode, autoCoupleEnhance, includeWsType: false);
+            string label = !string.IsNullOrEmpty(mode) ? $"IR System ({mode.ToUpperInvariant()})" : $"IR Vision ({irVisionMode})";
+            _ = PostJsonEndpointAsync("/api/ir/control", httpPayload, label);
+        }
+
+        public string CycleIrSystemMode()
+        {
+            string cur = LatestState != null && LatestState.ir != null && !string.IsNullOrEmpty(LatestState.ir.ir_system_mode)
+                ? LatestState.ir.ir_system_mode.Trim().ToLowerInvariant()
+                : _lastIrSystemMode;
+            string next = cur == "off" ? "on" : (cur == "on" ? "auto" : "off");
+            SendIrSystemCommand(next, null, autoCoupleEnhance: true);
+            return next;
+        }
+
+        public string CycleIrVisionEnhanceMode()
+        {
+            string cur = LatestState != null && LatestState.ir != null && !string.IsNullOrEmpty(LatestState.ir.ir_vision_mode)
+                ? LatestState.ir.ir_vision_mode.Trim().ToLowerInvariant()
+                : _lastIrVisionMode;
+            string next = cur == "off" ? "mono_clahe" : (cur == "mono_clahe" ? "green_nvg" : "off");
+            SendIrSystemCommand(null, next, autoCoupleEnhance: false);
+            return next;
         }
 
         public void SendIrNightVisionCommand(string irLightMode, bool? irNightEnhance = null, bool resetTravel = false)
@@ -771,6 +927,16 @@ namespace VResQ.Core
             });
         }
 
+        public static ClientWebSocket CreateDirectLanWebSocket(string operatorToken = null)
+        {
+            var ws = new ClientWebSocket();
+            ws.Options.Proxy = null; // Bypass Windows/env HTTP_PROXY so LAN robots connect directly
+            ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(5);
+            if (!string.IsNullOrEmpty(operatorToken))
+                ws.Options.SetRequestHeader("X-VResQ-Token", operatorToken);
+            return ws;
+        }
+
         private async Task WebSocketLoopAsync(string targetIp, int targetPort, CancellationToken token)
         {
             while (!token.IsCancellationRequested)
@@ -780,11 +946,10 @@ namespace VResQ.Core
                 {
                     string wsUrl = $"ws://{targetIp}:{targetPort}/ws";
                     int wsRegistryGen = VResqNodeRegistry.Shared.ActiveEndpointGeneration;
+                    int loopConnGen = _connectionGeneration;
+                    _boundWsRegistryGen = wsRegistryGen;
 
-                    ws = new ClientWebSocket();
-                    ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(5);
-                    if (!string.IsNullOrEmpty(_operatorToken))
-                        ws.Options.SetRequestHeader("X-VResQ-Token", _operatorToken);
+                    ws = CreateDirectLanWebSocket(_operatorToken);
                     token.ThrowIfCancellationRequested();
                     _webSocket = ws;
 
@@ -796,6 +961,7 @@ namespace VResQ.Core
 
                     EnqueueMainThread(() =>
                     {
+                        LastWebSocketError = "";
                         Debug.Log($"<color=green>[VResQ]</color> WebSocket CONNECTED to {targetIp}:{targetPort}!");
                     });
 
@@ -828,20 +994,22 @@ namespace VResQ.Core
                             // IMPORTANT: Always parse JsonUtility on the Unity Main Thread!
                             EnqueueMainThread(() =>
                             {
-                                if (token.IsCancellationRequested || !ReferenceEquals(_webSocket, ws)) return;
+                                if (token.IsCancellationRequested || !ReferenceEquals(_webSocket, ws) || loopConnGen != _connectionGeneration) return;
+                                int effectiveGen = _boundWsRegistryGen > 0 ? _boundWsRegistryGen : wsRegistryGen;
                                 if (rawJson.Contains("\"type\":\"auth_ok\"") || rawJson.Contains("\"type\": \"auth_ok\""))
                                 {
                                     _authenticated = true;
+                                    AssignedWsOwner = ExtractJsonStringField(rawJson, "owner");
                                     if (ControlLeaseRequested)
-                                        _ = SendRawJsonAsync("{\"type\":\"lease\",\"ttl_s\":1.0}");
+                                        _ = SendRawJsonAsync("{\"type\":\"lease\",\"ttl_s\":1.2,\"takeover\":true}");
                                 }
-                                else if (rawJson.Contains("\"command_ack\"") && HandleCommandAckFromSource(rawJson, targetIp, targetPort, wsRegistryGen))
+                                else if (rawJson.Contains("\"command_ack\"") && HandleCommandAckFromSource(rawJson, targetIp, targetPort, effectiveGen))
                                 {
                                     // Handled command ACK (source-fenced)
                                 }
                                 else
                                 {
-                                    ProcessIncomingJsonWithSource(rawJson, updateRttFromDelta: false, targetIp, targetPort, wsRegistryGen);
+                                    ProcessIncomingJsonWithSource(rawJson, updateRttFromDelta: false, targetIp, targetPort, effectiveGen);
                                 }
                             });
                         }
@@ -851,9 +1019,10 @@ namespace VResQ.Core
                 {
                     break;
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    // Handled seamlessly by HTTP fallback & ProbeFleetNodesAsync
+                    string err = ex.GetBaseException()?.Message ?? ex.Message;
+                    EnqueueMainThread(() => { LastWebSocketError = err; });
                 }
                 finally
                 {
@@ -864,6 +1033,7 @@ namespace VResQ.Core
                         {
                             _webSocket = null;
                             _authenticated = false;
+                            AssignedWsOwner = "";
                             SetConnected(false);
                         }
                     }
@@ -970,6 +1140,8 @@ namespace VResQ.Core
                             }
                             selectedNodeUid = reportedUid;
                             VResqNodeRegistry.Shared.SelectViewNode(selectedNodeUid, out regGen, out _);
+                            if (string.Equals(srcHost, robotIp, StringComparison.OrdinalIgnoreCase) && srcPort == port)
+                                _boundWsRegistryGen = regGen;
                         }
 
                         if (!string.IsNullOrEmpty(selectedNodeUid))
@@ -984,6 +1156,8 @@ namespace VResQ.Core
                             if (string.IsNullOrEmpty(VResqNodeRegistry.Shared.ViewNodeUid))
                             {
                                 VResqNodeRegistry.Shared.SelectViewNode(selectedNodeUid, out regGen, out _);
+                                if (string.Equals(srcHost, robotIp, StringComparison.OrdinalIgnoreCase) && srcPort == port)
+                                    _boundWsRegistryGen = regGen;
                             }
 
                             bool accepted;
@@ -1008,10 +1182,10 @@ namespace VResQ.Core
                                 return false;
                             }
 
-                            if (_authenticated && state.motion_authorized)
+                            if (_authenticated && IsMotionAuthorizedForMe)
                                 VResqNodeRegistry.Shared.GrantBackendControlLease(selectedNodeUid, out _);
-                            else if (!state.motion_authorized && VResqNodeRegistry.Shared.ControlNodeUid == selectedNodeUid)
-                                VResqNodeRegistry.Shared.RevokeControlLease("backend_motion_unauthorized");
+                            else if ((!state.motion_authorized || ControlHeldByOtherOperator) && VResqNodeRegistry.Shared.ControlNodeUid == selectedNodeUid)
+                                VResqNodeRegistry.Shared.RevokeControlLease(ControlHeldByOtherOperator ? "lease_taken_by_other_operator" : "backend_motion_unauthorized");
                         }
                     }
 
@@ -1367,6 +1541,21 @@ namespace VResQ.Core
                 }
             }
             catch { }
+        }
+
+        public static string ExtractJsonStringField(string json, string key)
+        {
+            if (string.IsNullOrEmpty(json) || string.IsNullOrEmpty(key)) return "";
+            string token = "\"" + key + "\"";
+            int idx = json.IndexOf(token, StringComparison.Ordinal);
+            if (idx < 0) return "";
+            int colon = json.IndexOf(':', idx + token.Length);
+            if (colon < 0) return "";
+            int q1 = json.IndexOf('"', colon + 1);
+            if (q1 < 0) return "";
+            int q2 = json.IndexOf('"', q1 + 1);
+            if (q2 < 0) return "";
+            return json.Substring(q1 + 1, q2 - q1 - 1);
         }
 
         private void EnqueueMainThread(Action action)

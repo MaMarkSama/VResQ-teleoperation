@@ -29,14 +29,15 @@ namespace VResQ.HMI
         private int _oledFx = 0;
         private bool _oledAuto = false;
         private bool _aiEnabled = true;
-        private bool _irLightOn = false;
-        private bool _irNightEnhance = false;
+        private string _irMode = "off";
+        private string _irVisionMode = "off";
         private bool _gimbalHoldActive = false;
         private float _gimbalHoldPan = 0f;
         private float _gimbalHoldTilt = 0f;
         private float _nextGimbalJogSend = 0f;
         private TextMeshProUGUI _irLightLabel;
         private TextMeshProUGUI _irEnhanceLabel;
+        private TextMeshProUGUI _gripToggleLabel;
         private float _nextRefresh;
 
         private void Awake()
@@ -119,7 +120,7 @@ namespace VResQ.HMI
             CreateButton(root, "WEB_REQ_CTRL", "REQ CTRL", new Vector2(-530f, 114f), new Vector2(150f, 40f), new Color(0.05f, 0.36f, 0.44f), () => _client?.RequestControlLease());
             CreateButton(root, "WEB_REL_CTRL", "VIEW ONLY", new Vector2(-370f, 114f), new Vector2(150f, 40f), new Color(0.18f, 0.24f, 0.30f), () => _client?.ReleaseControlLease());
 
-            CreateButton(root, "WEB_ARM", "ARM DRIVE", new Vector2(-530f, 66f), new Vector2(150f, 40f), new Color(0.06f, 0.48f, 0.28f), () => _teleop?.SetDriveArmed(true));
+            CreateButton(root, "WEB_ARM", "TAKE & ARM", new Vector2(-530f, 66f), new Vector2(150f, 40f), new Color(0.06f, 0.48f, 0.28f), () => _teleop?.SetDriveArmed(true));
             CreateButton(root, "WEB_DISARM", "DISARM", new Vector2(-370f, 66f), new Vector2(150f, 40f), new Color(0.46f, 0.32f, 0.08f), () => _teleop?.SetDriveArmed(false));
 
             CreateHoldDriveButton(root, "WEB_DPAD_FWD", "FWD", new Vector2(-450f, 4f), new Vector2(110f, 52f), 1f, 0f);
@@ -187,7 +188,9 @@ namespace VResQ.HMI
             CreateButton(root, "WEB_FORM_WEDGE", "WEDGE", new Vector2(420f, -112f), new Vector2(124f, 36f), new Color(0.10f, 0.22f, 0.36f), () => _client?.SendSwarmMissionCommand("set_formation", "wedge"));
             CreateButton(root, "WEB_FORM_HOLD", "HOLD", new Vector2(550f, -112f), new Vector2(124f, 36f), new Color(0.10f, 0.22f, 0.36f), () => _client?.SendSwarmMissionCommand("set_formation", "hold"));
 
-            CreateButton(root, "WEB_RESCAN", "RESCAN LAN", new Vector2(355f, -184f), new Vector2(252f, 44f), new Color(0.05f, 0.32f, 0.38f), () => GetComponent<VResqAutoDiscovery>()?.RequestRescan());
+            CreateButton(root, "WEB_RESCAN", "RESCAN LAN", new Vector2(290f, -184f), new Vector2(124f, 44f), new Color(0.05f, 0.32f, 0.38f), () => GetComponent<VResqAutoDiscovery>()?.RequestRescan());
+            var gripBtn = CreateButton(root, "WEB_GRIP_DEADMAN", "GRIP REQ: ON", new Vector2(420f, -184f), new Vector2(124f, 44f), new Color(0.14f, 0.26f, 0.38f), ToggleQuestGripDeadman);
+            _gripToggleLabel = gripBtn.GetComponentInChildren<TextMeshProUGUI>();
             CreateButton(root, "WEB_NODES", "OPEN NODES", new Vector2(550f, -184f), new Vector2(124f, 44f), new Color(0.05f, 0.26f, 0.38f), () => { SetOpen(false); GetComponent<VResqOperationsPanel>()?.Show("Swarm"); });
 
             // Bottom Strip: 2x MG996R 360° Pan/Tilt Hold-to-Jog + 3W IR Night Vision
@@ -197,7 +200,7 @@ namespace VResQ.HMI
             CreateHoldGimbalButton(root, "WEB_GIMBAL_DN", "TILT ▼", new Vector2(-144f, -244f), new Vector2(124f, 42f), 0f, -0.72f);
             CreateButton(root, "WEB_GIMBAL_STOP", "GIMBAL STOP", new Vector2(-12f, -244f), new Vector2(124f, 42f), new Color(0.62f, 0.10f, 0.16f), () => StopGimbalHold(sendStop: true));
             CreateButton(root, "WEB_GIMBAL_ZERO", "ZERO WRAP", new Vector2(120f, -244f), new Vector2(124f, 42f), new Color(0.14f, 0.24f, 0.34f), () => _client?.SendIrNightVisionCommand(null, null, resetTravel: true));
-            var irLightBtn = CreateButton(root, "WEB_IR_LIGHT", "IR 3W: OFF", new Vector2(300f, -244f), new Vector2(210f, 42f), new Color(0.32f, 0.12f, 0.22f), ToggleIrLight);
+            var irLightBtn = CreateButton(root, "WEB_IR_LIGHT", "IR SYS: OFF", new Vector2(300f, -244f), new Vector2(210f, 42f), new Color(0.32f, 0.12f, 0.22f), ToggleIrLight);
             _irLightLabel = irLightBtn.GetComponentInChildren<TextMeshProUGUI>();
             var irEnhBtn = CreateButton(root, "WEB_IR_ENHANCE", "IR ENHANCE: OFF", new Vector2(520f, -244f), new Vector2(200f, 42f), new Color(0.08f, 0.30f, 0.26f), ToggleIrNightEnhance);
             _irEnhanceLabel = irEnhBtn.GetComponentInChildren<TextMeshProUGUI>();
@@ -243,17 +246,44 @@ namespace VResQ.HMI
 
         private void ToggleIrLight()
         {
-            _irLightOn = !_irLightOn;
-            if (_irLightLabel != null) _irLightLabel.text = _irLightOn ? "IR 3W: ON" : "IR 3W: OFF";
-            _client?.SendIrNightVisionCommand(_irLightOn ? "on" : "off");
+            if (_client != null)
+            {
+                _irMode = _client.CycleIrSystemMode();
+            }
+            else
+            {
+                _irMode = _irMode == "off" ? "on" : (_irMode == "on" ? "auto" : "off");
+            }
+            if (_irLightLabel != null) _irLightLabel.text = $"IR SYS: {_irMode.ToUpperInvariant()}";
             RefreshStatus();
         }
 
         private void ToggleIrNightEnhance()
         {
-            _irNightEnhance = !_irNightEnhance;
-            if (_irEnhanceLabel != null) _irEnhanceLabel.text = _irNightEnhance ? "IR ENHANCE: ON" : "IR ENHANCE: OFF";
-            _client?.SendIrNightVisionCommand(null, _irNightEnhance);
+            if (_client != null)
+            {
+                _irVisionMode = _client.CycleIrVisionEnhanceMode();
+            }
+            else
+            {
+                _irVisionMode = _irVisionMode == "off" ? "mono_clahe" : (_irVisionMode == "mono_clahe" ? "green_nvg" : "off");
+            }
+            if (_irEnhanceLabel != null)
+            {
+                string tag = _irVisionMode == "green_nvg" ? "NVG" : (_irVisionMode == "mono_clahe" ? "CLAHE" : "OFF");
+                _irEnhanceLabel.text = $"IR ENHANCE: {tag}";
+            }
+            RefreshStatus();
+        }
+
+        private void ToggleQuestGripDeadman()
+        {
+            var cfg = VResqFrameworkConfig.Instance;
+            if (cfg != null && cfg.Profile != null)
+            {
+                cfg.Profile.questGripRequired = !cfg.Profile.questGripRequired;
+                cfg.NotifyConfigChanged();
+            }
             RefreshStatus();
         }
 
@@ -276,13 +306,40 @@ namespace VResQ.HMI
             string host = _client != null && !string.IsNullOrEmpty(_client.robotIp) ? $"{_client.robotIp}:{_client.port}" : "NO NODE";
             string stateTag = reg != null ? reg.state.ToString().ToUpperInvariant() : "UNBOUND";
             if (reg != null && reg.hasDuplicateUidConflict) stateTag = "DUPLICATE_UID_CONFLICT";
-            string leaseTag = _client != null && !string.IsNullOrEmpty(_client.ControlNodeUid)
-                ? "LEASE HELD"
-                : (_client != null && _client.ControlLeaseRequested ? "LEASE REQUESTED" : "VIEW ONLY");
-            string armTag = _teleop != null && _teleop.DriveArmed ? "ARMED" : "DISARMED";
+            string leaseTag = _client != null && _client.YouHoldControlLease
+                ? "YOU HOLD LEASE"
+                : (_client != null && _client.ControlHeldByOtherOperator
+                    ? "WEB/OTHER LEASE"
+                    : (_client != null && _client.ControlLeaseRequested ? "LEASE REQ" : "VIEW ONLY"));
+            if (_gripToggleLabel != null)
+            {
+                bool gReq = VResqFrameworkConfig.Instance == null || VResqFrameworkConfig.Instance.Profile == null || VResqFrameworkConfig.Instance.Profile.questGripRequired;
+                _gripToggleLabel.text = gReq ? "GRIP REQ: ON" : "GRIP REQ: OFF";
+            }
+            var irInfo = _client != null && _client.LatestState != null ? _client.LatestState.ir : null;
+            if (irInfo != null)
+            {
+                if (!string.IsNullOrEmpty(irInfo.ir_system_mode)) _irMode = irInfo.ir_system_mode.ToLowerInvariant();
+                if (!string.IsNullOrEmpty(irInfo.ir_vision_mode)) _irVisionMode = irInfo.ir_vision_mode.ToLowerInvariant();
+                if (_irLightLabel != null)
+                {
+                    string sub = _irMode == "auto" ? (irInfo.ir_light_active ? " (ON)" : " (STBY)") : "";
+                    _irLightLabel.text = $"IR SYS: {_irMode.ToUpperInvariant()}{sub}";
+                }
+                if (_irEnhanceLabel != null)
+                {
+                    string vtag = _irVisionMode == "green_nvg" ? "NVG" : (_irVisionMode == "mono_clahe" || irInfo.ir_night_enhance ? "CLAHE" : "OFF");
+                    _irEnhanceLabel.text = $"IR ENHANCE: {vtag}";
+                }
+            }
+            string irThermalTag = irInfo != null && irInfo.ir_thermal_warning ? " | IR 3W HOT!" : "";
+            string armTag = _teleop != null && _teleop.DriveArmed ? "ARMED"
+                : (_teleop != null && _teleop.PendingArmRequest ? "ARMING..." : "DISARMED");
+            string wsTag = _client != null && _client.ControlAuthenticated ? "WS OK" : "WS WAIT";
+            string estopTag = _client != null && _client.LatestState != null && _client.LatestState.estop ? " | E-STOP LATCHED!" : "";
             int srv = _teleop != null ? _teleop.currentServoDeg : 90;
             int spd = _teleop != null ? Mathf.RoundToInt(_teleop.speedScale * 100f) : 75;
-            statusText.text = $"TARGET: {host} [{stateTag}]  |  {leaseTag}  |  {armTag}  |  SPD {spd}%  |  SRV {srv} deg  |  {_client?.LastCommandStatus}";
+            statusText.text = $"TARGET: {host} [{stateTag} | {wsTag}]  |  {leaseTag}  |  {armTag}{estopTag}  |  IR:{_irMode.ToUpperInvariant()}{irThermalTag}  |  SPD {spd}%  |  SRV {srv} deg  |  {_client?.LastCommandStatus}";
 
             if (gasStatusText != null)
             {

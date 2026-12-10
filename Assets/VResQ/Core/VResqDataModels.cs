@@ -282,6 +282,35 @@ namespace VResQ.Core
         public DiscoveredPeerData[] discovered;
     }
 
+    [Serializable]
+    public class SafetySnapshotData
+    {
+        public string owner;
+        public float lease_remaining_s;
+        public string authority = "none";
+        public float command_age_s;
+        public string last_stop_reason;
+        public bool estop_latched;
+        public string edge_stop_reason;
+        public bool motion_enabled;
+        public bool maintenance_enabled;
+    }
+
+    [Serializable]
+    public class IrSystemStatusData
+    {
+        public string ir_system_mode = "off";
+        public string ir_light = "off";
+        public bool ir_light_active;
+        public bool ir_night_enhance;
+        public string ir_vision_mode = "off";
+        public float mean_luma = -1f;
+        public float ir_continuous_on_s;
+        public bool ir_thermal_warning;
+        public bool esp32_ir_supported;
+        public bool host_gpio_configured;
+    }
+
     /// <summary>
     /// Master Robot State snapshot received via WebSocket (/ws) at 20Hz or HTTP (/api/state).
     /// </summary>
@@ -307,6 +336,7 @@ namespace VResQ.Core
         public bool esp32_online;
         public bool camera_ready;
         public bool motion_authorized;
+        public SafetySnapshotData safety = new SafetySnapshotData();
         public string serial_port;
         public string hw_mode = "LIVE-HW";
         public string mode_name = "READY";
@@ -322,6 +352,7 @@ namespace VResQ.Core
         public HostSummaryData host = new HostSummaryData();
         public SensorStatusDetail sensor_status = new SensorStatusDetail();
         public EnvironmentData environment = new EnvironmentData();
+        public IrSystemStatusData ir = new IrSystemStatusData();
         public bool radar_active;
 
         [NonSerialized]
