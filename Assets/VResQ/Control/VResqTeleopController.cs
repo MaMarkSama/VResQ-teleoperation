@@ -19,17 +19,23 @@ namespace VResQ.Control
 
         [Header("Drive Dynamics")]
         [Range(0.2f, 1.0f)] public float speedScale = 0.75f;
-        public float commandRateHz = 20f;
-        public float stickDeadzone = 0.10f;
+        public float commandRateHz = 33f;
+        public float stickDeadzone = 0.06f;
 
-        [Header("360° Free-Look & Camera Gimbal")]
+        [Header("VR Head-Turn Robot Steering (Follows HUD Shift — No Pan/Tilt Servo)")]
         public Transform cameraRigTransform;
         public float lookYawSpeed = 95f;
         public float lookPitchSpeed = 65f;
+        public bool headTurnSteeringEnabled = true;
+        [Range(0.2f, 1.2f)] public float headTurnGain = 0.85f;
+        public float LiveHeadTurnAngular { get; private set; }
         public int currentServoDeg = 90;
+        public int currentTiltDeg = 90;
         public int servoStep = 5;
 
-        [Header("Deadman Safety")]
+        [Header("Always-Ready Operator Presence Drive")]
+        [Tooltip("Automatically arms drive when operator is detected in Live view (never moves at zero stick, never bypasses E-STOP)")]
+        public bool alwaysReadyDrive = true;
         [Tooltip("When false (default), Joystick/WASD drives immediately")]
         public bool requireDeadmanSwitch = false;
         [SerializeField] private bool isDeadmanActive = true;
@@ -64,7 +70,11 @@ namespace VResQ.Control
         public float SimulatedHeadingDeg => simulatedHeadingDeg;
 
         private float _lastSendTime = 0f;
+        private float _lastSentLinear = 0f;
+        private float _lastSentAngular = 0f;
         private bool _wasMoving = false;
+        public bool IsActivelyDriving => _wasMoving;
+        private bool _lastHandDriveMode;
         public bool DriveArmed { get; private set; }
         public bool PendingArmRequest { get; private set; }
         public bool NeutralRequired { get; private set; }
@@ -112,6 +122,8 @@ namespace VResQ.Control
             {
                 PendingArmRequest = false;
                 _pendingArmSwitchToLive = false;
+                _stickInitiatedArm = false;
+                if (wasArmedOrPending) _disarmCooldownUntil = Time.unscaledTime + 0.8f;
             }
             if (armed && Camera.main != null && Camera.main.GetComponent<VResqHeadsetPassthrough>()?.Isolated == true)
             { DriveStatus = "Cannot arm during headset-only test"; return; }
@@ -179,14 +191,19 @@ namespace VResQ.Control
             PendingArmRequest = false;
             bool changed = DriveArmed != armed;
             DriveArmed = armed;
-            NeutralRequired = armed;
+            NeutralRequired = armed && !(alwaysReadyDrive && Application.isPlaying);
             if (!armed) ClearVirtualDrive();
             armedTarget = client != null ? client.robotIp + ":" + client.port : "";
-            DriveStatus = armed ? "ARMED - release stick to neutral" : "DISARMED";
+            DriveStatus = armed ? (NeutralRequired ? "ARMED - release stick to neutral" : "ARMED — INSTANT DRIVE READY") : "DISARMED";
             if (armed && _pendingArmSwitchToLive)
             {
                 _pendingArmSwitchToLive = false;
-                GetComponent<VResqOperationsPanel>()?.Show("Live");
+                var shell = FindFirstObjectByType<VResQ.SwarmCommandCenter.UnifiedOperationShellController>();
+                var hud = GetComponent<RescueRobotVRHUD>();
+                if (shell != null && hud != null && shell.legacyVrHud == hud)
+                    shell.SelectTab(VResQ.SwarmCommandCenter.UnifiedOperationTab.Live);
+                else
+                    GetComponent<VResqOperationsPanel>()?.Show("Live");
             }
             if (Application.isPlaying && changed)
             {
@@ -229,7 +246,13 @@ namespace VResQ.Control
             if (activeClient.ControlAuthenticated && activeClient.LatestState != null &&
                 activeClient.IsMotionAuthorizedForMe && activeClient.StateAgeSeconds <= 1.2f)
             {
+                bool fromStick = _stickInitiatedArm;
                 SetDriveArmed(true);
+                if (DriveArmed && fromStick)
+                {
+                    NeutralRequired = false;
+                    _stickInitiatedArm = false;
+                }
                 return DriveArmed;
             }
             return false;
@@ -238,9 +261,15 @@ namespace VResQ.Control
         private void OnApplicationFocus(bool focus) { if (!focus) { ClearVirtualDrive(); SetDriveArmed(false); } }
         private void OnDisable() { ClearVirtualDrive(); if (Application.isPlaying) SetDriveArmed(false); }
         private int _lastSentServoDeg = 90;
+        private int _lastSentTiltDeg = 90;
         private float _servoFloatDeg = 90f;
+        private float _tiltFloatDeg = 90f;
+        private bool _wasRightStickGimbalActive = false;
+        private float _lastGimbalUdpAt = 0f;
         private float _cameraLookYaw = 0f;
         private float _cameraLookPitch = 0f;
+        private bool _stickInitiatedArm = false;
+        private float _disarmCooldownUntil = 0f;
         private readonly List<UnityEngine.XR.InputDevice> _xrDevices = new List<UnityEngine.XR.InputDevice>();
 
         // Edge-trigger states for generic USB joystick buttons
@@ -250,15 +279,43 @@ namespace VResQ.Control
         {
             Instance = this;
             _servoFloatDeg = currentServoDeg;
+            _tiltFloatDeg = currentTiltDeg;
         }
 
         private void Start()
         {
             FindCameraRig();
+            DisableXrLocomotionStealingLeftStick();
             SyncFromConfig();
             if (VResqFrameworkConfig.Instance != null)
             {
                 VResqFrameworkConfig.Instance.OnConfigChanged.AddListener(SyncFromConfig);
+            }
+        }
+
+        /// <summary>
+        /// Ensures XR Origin locomotion, snap-turn, and teleport/warp providers NEVER steal
+        /// Left-Stick (robot drive) or Right-Stick (camera Pan/Tilt).
+        /// </summary>
+        private static void DisableXrLocomotionStealingLeftStick()
+        {
+            foreach (var mb in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            {
+                if (mb == null) continue;
+                string ns = mb.GetType().Namespace ?? "";
+                string typeName = mb.GetType().Name;
+                string goName = mb.gameObject != null ? mb.gameObject.name : "";
+                bool isLocomotionOrTeleport =
+                    ns.Contains(".Locomotion") ||
+                    typeName.Contains("MoveProvider") ||
+                    typeName.Contains("TurnProvider") ||
+                    typeName.Contains("Teleport") ||
+                    typeName.Contains("Locomotion") ||
+                    typeName.Contains("TunnelingVignette") ||
+                    (goName.IndexOf("Teleport", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                     (typeName.Contains("Interactor") || typeName.Contains("LineVisual") || typeName.Contains("Controller")));
+                if (isLocomotionOrTeleport)
+                    mb.enabled = false;
             }
         }
 
@@ -293,7 +350,23 @@ namespace VResQ.Control
                 lookYawSpeed = cfg.Profile.lookYawSpeedDegPerSec;
                 requireDeadmanSwitch = cfg.Profile.requireDeadmanSwitch;
                 servoStep = cfg.Profile.servoStepDeg;
+                headTurnSteeringEnabled = cfg.Profile.headTurnFollowsHud;
+                headTurnGain = Mathf.Clamp(cfg.Profile.headTurnGain, 0.2f, 1.2f);
             }
+        }
+
+        public void ToggleHeadTurnSteering()
+        {
+            headTurnSteeringEnabled = !headTurnSteeringEnabled;
+            if (VResqFrameworkConfig.Instance != null)
+            {
+                VResqFrameworkConfig.Instance.Profile.headTurnFollowsHud = headTurnSteeringEnabled;
+                VResqFrameworkConfig.Instance.NotifyConfigChanged();
+            }
+            VResQ.HMI.VResqHMIFeedback.Instance?.ShowToast(
+                headTurnSteeringEnabled ? "HEAD-TURN STEERING: ON [T]" : "HEAD-TURN STEERING: OFF [T]",
+                headTurnSteeringEnabled ? "Robot turns automatically when head rotates past HUD deadzone" : "Left-Stick only turning",
+                headTurnSteeringEnabled ? new Color(0.1f, 1f, 0.55f) : new Color(1f, 0.78f, 0.18f), 2.4f);
         }
 
         private void Update()
@@ -560,12 +633,6 @@ namespace VResQ.Control
             }
 
             var handGestures = VResqHandGestureController.Instance != null ? VResqHandGestureController.Instance : GetComponent<VResqHandGestureController>();
-            if (handGestures != null && handGestures.HasActiveHandDrive)
-            {
-                linear = Mathf.Clamp(linear + handGestures.HandDriveInput.y, -1f, 1f);
-                angular = Mathf.Clamp(angular + handGestures.HandDriveInput.x, -1f, 1f);
-                gripOrShift = true;
-            }
             if (DriveArmed && !NeutralRequired && handGestures != null && Mathf.Abs(handGestures.HandServoDeltaDegPerSec) > 0.5f)
             {
                 _servoFloatDeg = Mathf.Clamp(_servoFloatDeg + handGestures.HandServoDeltaDegPerSec * Time.deltaTime, 20f, 160f);
@@ -628,6 +695,16 @@ namespace VResQ.Control
                         "CSI IR Camera + 2x 3W IR Illuminator (ESP32 GPIO2)",
                         irColor, 2.2f);
                 }
+                // N: Toggle Natural Vivid Daylight Color (non-intrusive to Infrared)
+                if (kb.nKey.wasPressedThisFrame && VResqClient.Instance != null)
+                {
+                    string nextDay = VResqClient.Instance.ToggleNaturalVividColor();
+                    bool on = nextDay == "natural_vivid";
+                    VResQ.HMI.VResqHMIFeedback.Instance?.ShowToast(
+                        on ? "COLOR RESTORE: NATURAL VIVID [N]" : "COLOR RESTORE: RAW [N]",
+                        "Bright natural color in normal light without affecting Infrared",
+                        on ? new Color(0.22f, 0.85f, 1f) : new Color(0.75f, 0.85f, 0.92f), 2.2f);
+                }
                 // O: Toggle Special Ops & Hand Gesture Command Drawer
                 if (kb.oKey.wasPressedThisFrame)
                 {
@@ -663,6 +740,7 @@ namespace VResQ.Control
                 }
                 if (kb.rKey.wasPressedThisFrame) ResetLookOrientation();
                 if (kb.cKey.wasPressedThisFrame) ActionCenter();
+                if (kb.tKey.wasPressedThisFrame) ToggleHeadTurnSteering();
 
                 if (kb.minusKey.wasPressedThisFrame || kb.numpadMinusKey.wasPressedThisFrame) AdjustSpeedScale(-0.10f);
                 if (kb.equalsKey.wasPressedThisFrame || kb.numpadPlusKey.wasPressedThisFrame) AdjustSpeedScale(+0.10f);
@@ -678,33 +756,34 @@ namespace VResQ.Control
             }
 
             // =====================================================================
-            // 5. APPLY 360° LOOK & SERVO GIMBAL PANNING
+            // 5. VR HEAD-TURN ROBOT STEERING (FOLLOWS HUD SHIFT — SERVO REMOVED)
             // =====================================================================
             linear = Mathf.Clamp(linear, -1f, 1f);
             angular = Mathf.Clamp(angular, -1f, 1f);
             liveDriveStick = new Vector2(angular, linear);
             liveLookStick = new Vector2(Mathf.Clamp(lookX, -1f, 1f), Mathf.Clamp(lookY, -1f, 1f));
 
-            if (Mathf.Abs(lookX) > 0.01f || Mathf.Abs(lookY) > 0.01f)
-            {
-                // Pan robot camera servo smoothly with Right Stick X
-                _servoFloatDeg = Mathf.Clamp(_servoFloatDeg + lookX * 55f * Time.deltaTime, 20f, 160f);
+            var activeClient = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
+            currentServoDeg = 90;
+            currentTiltDeg = 90;
 
-                // Rotate user camera rig 360° so user can look around the outside world or 360° surround camera!
-                FindCameraRig();
-                if (cameraRigTransform != null && !questActive)
-                {
-                    _cameraLookYaw = (_cameraLookYaw + lookX * lookYawSpeed * Time.deltaTime) % 360f;
-                    _cameraLookPitch = Mathf.Clamp(_cameraLookPitch - lookY * lookPitchSpeed * Time.deltaTime, -55f, 55f);
-                    cameraRigTransform.localRotation = Quaternion.Euler(_cameraLookPitch, _cameraLookYaw, 0f);
-                }
+            var hudFollow = GetComponent<TacticalHUDFollow>() ?? FindFirstObjectByType<TacticalHUDFollow>();
+            float headSteer = 0f;
+            bool vrHeadsetActive = UnityEngine.XR.XRSettings.isDeviceActive || questActive;
+            if (Application.isPlaying && vrHeadsetActive && headTurnSteeringEnabled && hudFollow != null && hudFollow.IsHudShifting)
+            {
+                headSteer = Mathf.Clamp(hudFollow.NormalizedHeadTurnSteer * headTurnGain, -1f, 1f);
+                if (Mathf.Abs(headSteer) < 0.08f) headSteer = 0f;
+            }
+            LiveHeadTurnAngular = headSteer;
+            if (Mathf.Abs(angular) < 0.12f && Mathf.Abs(headSteer) >= 0.08f)
+            {
+                angular = headSteer;
             }
 
-            currentServoDeg = Mathf.RoundToInt(_servoFloatDeg);
-            var activeClient = VResqClient.Instance != null ? VResqClient.Instance : GetComponent<VResqClient>();
             if (PendingArmRequest) TryCompletePendingArm(activeClient);
             var operations = GetComponent<VResqOperationsPanel>();
-            bool handMode = handGestures != null && handGestures.isActiveAndEnabled &&
+            bool handMode = !xrInput.leftAvailable && handGestures != null && handGestures.isActiveAndEnabled &&
                 handGestures.handGesturesEnabled && handGestures.handDriveEnabled;
             if (handMode)
             {
@@ -721,17 +800,49 @@ namespace VResQ.Control
             var operatorHud = GetComponent<RescueRobotVRHUD>();
             bool menuOpen = (operations != null && operations.ActiveTab != "Live") ||
                             (operatorHud != null && operatorHud.settingsModalRoot != null && operatorHud.settingsModalRoot.activeSelf);
+
+            // Always-Ready Operator Presence Auto-Arm on Live screen:
+            // Detects active operator holding XR/Gamepad/Desktop controls and keeps motor drive ready
+            // without requiring manual Arm button presses (never moves at 0 stick, never bypasses E-STOP or menus).
+            bool operatorPresent = questActive || hasPhysicalJoystick || handMode || (kb != null) || (mouse != null);
+            bool leftStickActive = (questActive && xrInput.drive.sqrMagnitude > 0.015f) ||
+                                   (gp != null && !questActive && gp.leftStick.ReadValue().magnitude > Mathf.Max(stickDeadzone, 0.14f)) ||
+                                   (js != null && gp == null && !questActive && js.stick.ReadValue().magnitude > Mathf.Max(stickDeadzone, 0.14f));
+            bool shouldAutoArm = (alwaysReadyDrive && operatorPresent) || leftStickActive;
+            if (Application.isPlaying && shouldAutoArm && !DriveArmed && !PendingArmRequest && !menuOpen && !estop && Application.isFocused &&
+                Time.unscaledTime >= _disarmCooldownUntil && activeClient != null && activeClient.ControlAuthenticated &&
+                activeClient.LatestState != null && activeClient.StateAgeSeconds <= 1.5f &&
+                !activeClient.LatestState.estop &&
+                (activeClient.LatestState.safety == null || !activeClient.LatestState.safety.estop_latched) &&
+                (activeClient.LatestState.esp32_online || activeClient.LatestState.hw_mode == "SIM" || activeClient.LatestState.hw_mode == "UNITY-SIM"))
+            {
+                _stickInitiatedArm = true;
+                SetDriveArmed(true);
+                if (DriveArmed)
+                {
+                    NeutralRequired = false;
+                    _stickInitiatedArm = false;
+                }
+            }
             if (DriveArmed && (menuOpen || !Application.isFocused || activeClient == null || !activeClient.ControlAuthenticated ||
                 activeClient.StateAgeSeconds > 1.2f || activeClient.LatestState == null || !activeClient.IsMotionAuthorizedForMe ||
                 armedTarget != activeClient.robotIp + ":" + activeClient.port ||
-                (handMode ? !handGestures.LeftTracked : quest != null && quest.LostControllers))) SetDriveArmed(false);
+                handMode != _lastHandDriveMode || (quest != null && quest.LostControllers) ||
+                (handMode ? !handGestures.LeftTracked : questActive && !xrInput.leftAvailable))) SetDriveArmed(false);
+            _lastHandDriveMode = handMode;
             bool handsReleased = !handMode || (handGestures.LeftTracked &&
                 handGestures.LeftPose != HandGesturePose.None && handGestures.LeftPose != HandGesturePose.Fist &&
                 handGestures.RightPose != HandGesturePose.Pinch);
             if (NeutralRequired && handsReleased && Mathf.Abs(linear) < .01f && Mathf.Abs(angular) < .01f) NeutralRequired = false;
             bool attemptedStickWhileArmed = DriveArmed && !NeutralRequired && (Mathf.Abs(linear) > 0.05f || Mathf.Abs(angular) > 0.05f);
             if (!DriveArmed || NeutralRequired || menuOpen) { linear = 0; angular = 0; buzzer = false; }
-            if (DriveArmed) DriveStatus = NeutralRequired ? "ARMED - release stick to neutral" : "ARMED";
+            if (DriveArmed)
+            {
+                if (NeutralRequired) DriveStatus = "ARMED - release stick to neutral";
+                else if (Mathf.Abs(LiveHeadTurnAngular) >= 0.08f)
+                    DriveStatus = LiveHeadTurnAngular > 0f ? "HEAD-TURN RIGHT (HUD SHIFT)" : "HEAD-TURN LEFT (HUD SHIFT)";
+                else DriveStatus = headTurnSteeringEnabled ? "ARMED — HEAD-TURN READY" : "ARMED — STICK READY";
+            }
 
             // =====================================================================
             // 6. EVALUATE DEADMAN, LOCAL SIMULATION, AND 20HZ WEBSOCKET TRANSMISSION
@@ -767,7 +878,7 @@ namespace VResQ.Control
             if (activeClient != null && (activeClient.IsConnected || estop))
             {
                 bool isMoving = (Mathf.Abs(linear) > 0.01f || Mathf.Abs(angular) > 0.01f || buzzer || estop);
-                bool servoChanged = Mathf.Abs(currentServoDeg - _lastSentServoDeg) >= 2;
+                bool servoChanged = Mathf.Abs(currentServoDeg - _lastSentServoDeg) >= 1;
                 bool macroActive = activeClient.LatestState != null &&
                                    !string.IsNullOrEmpty(activeClient.LatestState.active_action);
 
@@ -775,18 +886,27 @@ namespace VResQ.Control
                 if (!macroActive || isMoving || estop)
                 {
                     float now = Time.realtimeSinceStartup;
-                    bool shouldSendActive = (isMoving || servoChanged) && (now - _lastSendTime >= (1.0f / commandRateHz));
+                    float dtSend = now - _lastSendTime;
+                    bool risingEdgeTap = isMoving && !_wasMoving;
+                    bool stickDeltaBurst = isMoving && dtSend >= 0.015f &&
+                        (Mathf.Abs(linear - _lastSentLinear) >= 0.08f || Mathf.Abs(angular - _lastSentAngular) >= 0.08f);
+                    bool shouldSendActive = (isMoving || servoChanged) && (risingEdgeTap || stickDeltaBurst || dtSend >= (1.0f / Mathf.Max(20f, commandRateHz)));
                     bool shouldSendStopOnce = (_wasMoving && !isMoving);
                     if (shouldSendActive || shouldSendStopOnce || estop)
                     {
                         _lastSendTime = now;
                         _wasMoving = isMoving;
                         _lastSentServoDeg = currentServoDeg;
+                        _lastSentTiltDeg = currentTiltDeg;
+                        float outLin = shouldSendStopOnce ? 0f : linear;
+                        float outAng = shouldSendStopOnce ? 0f : -angular;
+                        _lastSentLinear = outLin;
+                        _lastSentAngular = shouldSendStopOnce ? 0f : angular;
 
                         activeClient.SendDriveCommand(
-                            linear: shouldSendStopOnce ? 0f : linear,
-                            angular: shouldSendStopOnce ? 0f : -angular,
-                            servo: currentServoDeg,
+                            linear: outLin,
+                            angular: outAng,
+                            servo: 90,
                             speed: effectiveSpeedScale,
                             estop: estop,
                             buzzer: buzzer
@@ -860,8 +980,10 @@ namespace VResQ.Control
         public void ActionCenter()
         {
             _servoFloatDeg = 90f;
+            _tiltFloatDeg = 90f;
             currentServoDeg = 90;
-            VResqClient.Instance?.SendActionCommand("center");
+            currentTiltDeg = 90;
+            ResetLookOrientation();
         }
         public void ActionApproach() => VResqClient.Instance?.SendActionCommand("approach");
         public void ActionBackOut() => VResqClient.Instance?.SendActionCommand("backout");

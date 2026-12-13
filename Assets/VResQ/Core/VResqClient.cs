@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
+using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Threading;
@@ -34,6 +36,9 @@ namespace VResQ.Core
         [Tooltip("Auto-reconnect if connection is lost")]
         public bool autoReconnect = true;
 
+        [Tooltip("Use UDP fast-path (port + 1) for continuous drive commands to bypass TCP video head-of-line blocking")]
+        public bool enableUdpFastPath = true;
+
         [Header("Runtime State")]
         [SerializeField] private bool isConnected = false;
         public bool IsConnected => isConnected;
@@ -51,7 +56,9 @@ namespace VResQ.Core
             !string.IsNullOrEmpty(AssignedWsOwner) &&
             !string.Equals(_latestState.safety.owner, AssignedWsOwner, StringComparison.Ordinal);
         public bool IsMotionAuthorizedForMe =>
-            _latestState != null && _latestState.motion_authorized && !ControlHeldByOtherOperator;
+            _authenticated && !string.IsNullOrEmpty(AssignedWsOwner) &&
+            _latestState != null && _latestState.HasFreshTelemetry && _latestState.motion_authorized &&
+            string.Equals(_latestState.safety?.owner, AssignedWsOwner, StringComparison.Ordinal);
         public float StateAgeSeconds => _lastStateReceivedRealtime > 0 ? Time.realtimeSinceStartup - _lastStateReceivedRealtime : float.PositiveInfinity;
         public int OperatorCommandsSent { get; private set; }
         public string LastCommandStatus { get; private set; } = "No operator command";
@@ -61,6 +68,10 @@ namespace VResQ.Core
 
         [SerializeField] private float latencyMs = -1f;
         public float LatencyMs => latencyMs;
+        public float UdpLatencyMs { get; private set; } = -1f;
+        public bool IsUdpHybridActive => _lastUdpRxRealtime > 0f && (Time.realtimeSinceStartup - _lastUdpRxRealtime) < 1.2f;
+        public int UdpPacketsReceived { get; private set; }
+        public string ActiveTransportLabel => IsUdpHybridActive ? $"HYBRID UDP+WS ({UdpLatencyMs:0}ms)" : (isConnected ? $"WS TCP ({Mathf.Max(0f, latencyMs):0}ms)" : "OFFLINE");
 
         [Header("Swarm Mesh Telemetry")]
         public List<DiscoveredPeerData> DiscoveredSwarmPeers = new List<DiscoveredPeerData>();
@@ -78,6 +89,20 @@ namespace VResQ.Core
         private ClientWebSocket _webSocket;
         private CancellationTokenSource _cts;
         private readonly SemaphoreSlim _wsSendLock = new SemaphoreSlim(1, 1);
+        private readonly object _udpControlLock = new object();
+        private UdpClient _udpControlClient;
+        private IPEndPoint _udpControlEndpoint;
+        private string _udpBoundIp;
+        private int _udpBoundPort;
+        private int _udpFastSendCounter;
+        private float _udpFastPollTimer;
+        private float _lastUdpRxRealtime;
+        private float _lastUdpDriveSendRealtime;
+        private readonly object _driveCoalesceLock = new object();
+        private string _pendingDriveJson;
+        private string _pendingDriveDesc;
+        private int _pendingDriveGen;
+        private bool _drivePumpRunning;
         private readonly Queue<Action> _mainThreadQueue = new Queue<Action>();
         private readonly object _queueLock = new object();
         private RobotStateSnapshot _latestState = new RobotStateSnapshot();
@@ -100,6 +125,7 @@ namespace VResQ.Core
         private float _stateFallbackPollTimer = 0f;
         private float _wsHeartbeatTimer = 0f;
         private float _lastStateReceivedRealtime = 0f;
+        private float _lastWsStateReceivedRealtime = 0f;
         private bool _probingFleet = false;
         private bool _pollingStateHttp = false;
         private float _leaseTimer;
@@ -171,43 +197,55 @@ namespace VResQ.Core
             {
                 _leaseTimer = 0f;
                 bool estopActive = _latestState != null && (_latestState.estop || (_latestState.safety != null && _latestState.safety.estop_latched));
-                if (!estopActive)
+                if (!estopActive && IsMotionAuthorizedForMe && StateAgeSeconds < 1.2f)
                 {
-                    bool needAcquire = _latestState == null || !IsMotionAuthorizedForMe;
-                    _ = SendRawJsonAsync(needAcquire
-                        ? "{\"type\":\"lease\",\"ttl_s\":1.2,\"takeover\":true}"
-                        : "{\"type\":\"renew\",\"ttl_s\":1.2}");
+                    _ = SendRawJsonAsync("{\"type\":\"renew\",\"ttl_s\":1.2}");
                 }
             }
 
-            // 1. Periodic Swarm API Poll every 2.5 seconds
+            bool pilotDriving = VResQ.Control.VResqTeleopController.Instance != null &&
+                                VResQ.Control.VResqTeleopController.Instance.IsActivelyDriving;
+
+            // 1. Periodic Swarm API Poll every 6.0 seconds (paused during active stick driving to protect Wi-Fi airtime)
             _swarmPollTimer += Time.deltaTime;
-            if (_swarmPollTimer >= 2.5f)
+            if (_swarmPollTimer >= 6.0f && !pilotDriving)
             {
                 _swarmPollTimer = 0f;
                 _ = PollSwarmPeersAsync();
             }
 
-            // 2. Periodic Multi-Node Fleet Health Probe every 2.0 seconds
+            // 2. Periodic Multi-Node Fleet Health Probe every 8.0 seconds (paused during active stick driving)
             _fleetProbeTimer += Time.deltaTime;
-            if (_fleetProbeTimer >= 2.0f && !_probingFleet)
+            if (_fleetProbeTimer >= 8.0f && !_probingFleet && !pilotDriving)
             {
                 _fleetProbeTimer = 0f;
                 _ = ProbeFleetNodesAsync(initialStartup: false);
             }
 
-            // 3. HTTP /api/state poll every 0.25s if WebSocket hasn't pushed state recently
-            _stateFallbackPollTimer += Time.deltaTime;
-            if (!_pollingStateHttp && (_stateFallbackPollTimer >= 2f ||
-                (_stateFallbackPollTimer >= 0.25f && Time.realtimeSinceStartup - _lastStateReceivedRealtime > 0.20f)))
+            // Do not compete with a healthy WebSocket for the same snapshot.
+            float wsAge = Time.realtimeSinceStartup - _lastWsStateReceivedRealtime;
+            _stateFallbackPollTimer += Time.unscaledDeltaTime;
+            if (!_pollingStateHttp && _stateFallbackPollTimer >= 0.45f &&
+                (!_authenticated || _lastWsStateReceivedRealtime <= 0f || wsAge >= 0.65f))
             {
                 _stateFallbackPollTimer = 0f;
                 _ = PollStateFallbackAsync();
             }
 
-            // 4. WebSocket state keepalive request if idle (FastAPI /ws replies with state on incoming message)
-            _wsHeartbeatTimer += Time.deltaTime;
-            if (_wsHeartbeatTimer >= 0.15f && _webSocket != null && _webSocket.State == WebSocketState.Open && (Time.realtimeSinceStartup - _lastStateReceivedRealtime > 0.14f))
+            // 3.5 Hybrid UDP Fast-Telemetry Poll (20 Hz lightweight ~60B datagram -> ~420B reply, ~5-10ms RTT!)
+            _udpFastPollTimer += Time.unscaledDeltaTime;
+            if (enableUdpFastPath && _authenticated && !string.IsNullOrEmpty(robotIp) &&
+                _udpFastPollTimer >= 0.05f && (Time.realtimeSinceStartup - _lastUdpDriveSendRealtime) >= 0.045f)
+            {
+                _udpFastPollTimer = 0f;
+                TrySendUdpFastPoll();
+            }
+
+            // 4. Hybrid WebSocket Rich-State Sync (~1.8 Hz when UDP fast-path active for analytics/forecast, 10 Hz fallback if UDP blocked)
+            float wsPingPeriod = IsUdpHybridActive ? 0.55f : 0.10f;
+            _wsHeartbeatTimer += Time.unscaledDeltaTime;
+            if (_wsHeartbeatTimer >= wsPingPeriod && _authenticated && _webSocket != null &&
+                _webSocket.State == WebSocketState.Open && wsAge >= (wsPingPeriod * 0.85f))
             {
                 _wsHeartbeatTimer = 0f;
                 _ = SendRawJsonAsync("{\"type\":\"ping\"}");
@@ -272,7 +310,12 @@ namespace VResQ.Core
             LastCommandAck = "No Jetson ACK (requires updated backend)";
             OperatorCommandsSent = 0;
             _lastStateReceivedRealtime = 0;
+            _lastWsStateReceivedRealtime = 0;
+            _lastUdpRxRealtime = 0;
+            UdpLatencyMs = -1f;
+            UdpPacketsReceived = 0;
             _cts?.Cancel();
+            CloseUdpControlClient();
             if (_webSocket != null)
             {
                 try
@@ -382,7 +425,8 @@ namespace VResQ.Core
                 LastCommandStatus = "Control lease requested on " + robotIp + ":" + port;
                 return true;
             }
-            LastCommandStatus = "Control lease queued (awaiting authenticated WebSocket)";
+            ControlLeaseRequested = false;
+            LastCommandStatus = "Reconnect before requesting control";
             return false;
         }
 
@@ -524,7 +568,7 @@ namespace VResQ.Core
 
         private int _controlSequence = 0;
 
-        public void SendDriveCommand(float linear, float angular, int servo = 90, float speed = 0.7f, bool estop = false, bool buzzer = false)
+        public void SendDriveCommand(float linear, float angular, int servo = 90, float speed = 0.7f, bool estop = false, bool buzzer = false, int tilt = -1)
         {
             if (float.IsNaN(linear) || float.IsNaN(angular) || float.IsNaN(speed) || float.IsInfinity(linear) || float.IsInfinity(angular) || float.IsInfinity(speed))
             { LastCommandStatus = "Rejected locally: non-finite command"; return; }
@@ -558,7 +602,300 @@ namespace VResQ.Core
             };
 
             string json = payload.ToJson();
-            _ = SendOperatorJsonAsync(json, "drive #" + _controlSequence);
+            bool isZeroStop = !estop && !buzzer && Mathf.Abs(payload.linear) <= 0.001f && Mathf.Abs(payload.angular) <= 0.001f;
+            bool udpSent = false;
+            if (enableUdpFastPath && !string.IsNullOrEmpty(AssignedWsOwner))
+            {
+                udpSent = TrySendUdpFastDrive(
+                    AssignedWsOwner, payload.sequence, payload.linear, payload.angular,
+                    payload.servo, payload.speed, payload.estop, payload.buzzer, tilt);
+            }
+
+            if (estop)
+            {
+                _ = SendOperatorJsonAsync(json, "drive #" + _controlSequence);
+            }
+            else if (isZeroStop || !udpSent || (++_udpFastSendCounter % 15 == 0))
+            {
+                EnqueueLatestDriveJson(json, "drive #" + _controlSequence);
+            }
+            else
+            {
+                OperatorCommandsSent++;
+                LastCommandStatus = "drive #" + _controlSequence + " sent (UDP fast-path)";
+            }
+        }
+
+        public void SendFastPanTiltUdp(int panDeg, int tiltDeg, float panVel = 0f, float tiltVel = 0f, bool continuous360 = false, bool stopGimbal = false)
+        {
+            if (!_authenticated || string.IsNullOrEmpty(AssignedWsOwner) || string.IsNullOrWhiteSpace(robotIp)) return;
+            int tsMs = Environment.TickCount & 0x7FFFFFFF;
+            string udpJson;
+            if (continuous360)
+            {
+                string pv = panVel.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                string tv = tiltVel.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+                udpJson = $"{{\"type\":\"gimbal\",\"owner\":\"{AssignedWsOwner}\",\"ts_ms\":{tsMs},\"pan_vel\":{pv},\"tilt_vel\":{tv},\"stop_gimbal\":{(stopGimbal ? "true" : "false")},\"dt_s\":0.04}}";
+            }
+            else
+            {
+                int p = Mathf.Clamp(panDeg, 15, 165);
+                int t = Mathf.Clamp(tiltDeg, 45, 135);
+                udpJson = $"{{\"type\":\"gimbal\",\"owner\":\"{AssignedWsOwner}\",\"ts_ms\":{tsMs},\"pan_deg\":{p},\"tilt_deg\":{t}}}";
+            }
+            if (!TrySendUdpPayload(udpJson))
+            {
+                if (continuous360) SendGimbalJogCommand(panVel, tiltVel, stopGimbal, 0.05f);
+            }
+        }
+
+        private void CloseUdpControlClient()
+        {
+            lock (_udpControlLock)
+            {
+                if (_udpControlClient != null)
+                {
+                    try { _udpControlClient.Close(); } catch { }
+                    try { _udpControlClient.Dispose(); } catch { }
+                    _udpControlClient = null;
+                }
+                _udpControlEndpoint = null;
+                _udpBoundIp = null;
+                _udpBoundPort = 0;
+            }
+        }
+
+        private bool TrySendUdpFastPoll()
+        {
+            if (string.IsNullOrWhiteSpace(robotIp) || port <= 0 || port >= 65535) return false;
+            int tsMs = Environment.TickCount & 0x7FFFFFFF;
+            return TrySendUdpPayload($"{{\"type\":\"fast_poll\",\"owner\":\"{AssignedWsOwner}\",\"ts_ms\":{tsMs}}}");
+        }
+
+        private bool TrySendUdpFastDrive(
+            string owner, int sequence, float linear, float angular,
+            int servo, float speed, bool estop, bool buzzer, int tilt = -1)
+        {
+            int tsMs = Environment.TickCount & 0x7FFFFFFF;
+            string linStr = linear.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            string angStr = angular.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            string spdStr = speed.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+            string tiltPart = tilt >= 0 ? $",\"tilt\":{Mathf.Clamp(tilt, 45, 135)}" : "";
+            string udpJson = $"{{\"type\":\"control\",\"owner\":\"{owner}\",\"sequence\":{sequence},\"ts_ms\":{tsMs},\"auto_renew\":true,\"linear\":{linStr},\"angular\":{angStr},\"servo\":{servo}{tiltPart},\"speed\":{spdStr},\"estop\":{(estop ? "true" : "false")},\"buzzer\":{(buzzer ? "true" : "false")}}}";
+            bool ok = TrySendUdpPayload(udpJson);
+            if (ok) _lastUdpDriveSendRealtime = Time.realtimeSinceStartup;
+            return ok;
+        }
+
+        private bool TrySendUdpPayload(string udpJson)
+        {
+            if (string.IsNullOrWhiteSpace(robotIp) || port <= 0 || port >= 65535) return false;
+            int udpPort = port + 1;
+            try
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(udpJson);
+                lock (_udpControlLock)
+                {
+                    if (_udpControlClient == null || _udpBoundIp != robotIp || _udpBoundPort != udpPort)
+                    {
+                        if (_udpControlClient != null)
+                        {
+                            try { _udpControlClient.Close(); } catch { }
+                            try { _udpControlClient.Dispose(); } catch { }
+                            _udpControlClient = null;
+                        }
+                        if (!IPAddress.TryParse(robotIp, out IPAddress addr)) return false;
+                        var client = new UdpClient(addr.AddressFamily);
+                        _udpControlClient = client;
+                        _udpControlEndpoint = new IPEndPoint(addr, udpPort);
+                        _udpBoundIp = robotIp;
+                        _udpBoundPort = udpPort;
+                        int gen = _connectionGeneration;
+                        CancellationToken tok = _cts != null ? _cts.Token : CancellationToken.None;
+                        _ = Task.Run(() => UdpFastTelemetryLoopAsync(client, gen, tok));
+                    }
+                    _udpControlClient.Send(bytes, bytes.Length, _udpControlEndpoint);
+                    return true;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        [Serializable]
+        private class UdpFastStatePacket
+        {
+            public string type;
+            public int ts_ms;
+            public int seq_ack;
+            public bool accepted;
+            public string hw_mode;
+            public bool esp32_online;
+            public bool camera_ready;
+            public bool estop;
+            public bool motion_authorized;
+            public string owner;
+            public int left_pwm;
+            public int right_pwm;
+            public int servo_deg = 90;
+            public int tilt_deg = 90;
+            public float speed_scale = 0.75f;
+            public float ultrasonic_cm;
+            public float yaw_deg;
+            public float pitch_deg;
+            public float roll_deg;
+            public float temp_c;
+            public float humidity;
+            public float pressure_hpa;
+            public float altitude_m;
+            public int fsm_state;
+            public int sensor_flags;
+            public int cap_flags;
+            public int esp32_cmd_rx_ok;
+            public int motor_left_cmd;
+            public int motor_right_cmd;
+            public int mq2_raw;
+            public int mq135_raw;
+        }
+
+        private async Task UdpFastTelemetryLoopAsync(UdpClient client, int gen, CancellationToken token)
+        {
+            try
+            {
+                while (!token.IsCancellationRequested && gen == _connectionGeneration)
+                {
+                    UdpReceiveResult res = await client.ReceiveAsync();
+                    if (token.IsCancellationRequested || gen != _connectionGeneration) break;
+                    if (res.Buffer == null || res.Buffer.Length == 0) continue;
+                    string raw = Encoding.UTF8.GetString(res.Buffer);
+                    if (!raw.Contains("\"fast_state\"")) continue;
+                    int rxTick = Environment.TickCount & 0x7FFFFFFF;
+                    EnqueueMainThread(() => ApplyUdpFastStateOnMainThread(raw, rxTick, gen));
+                }
+            }
+            catch { }
+        }
+
+        private void ApplyUdpFastStateOnMainThread(string rawJson, int rxTick, int gen)
+        {
+            if (gen != _connectionGeneration) return;
+            try
+            {
+                var p = JsonUtility.FromJson<UdpFastStatePacket>(rawJson);
+                if (p == null || p.type != "fast_state") return;
+                _lastUdpRxRealtime = Time.realtimeSinceStartup;
+                UdpPacketsReceived++;
+                if (p.ts_ms > 0)
+                {
+                    int rtt = rxTick - p.ts_ms;
+                    if (rtt >= 0 && rtt < 2500)
+                    {
+                        UdpLatencyMs = rtt;
+                        latencyMs = rtt;
+                    }
+                }
+                if (_latestState == null) _latestState = new RobotStateSnapshot();
+                if (_latestState.telemetry == null) _latestState.telemetry = new TelemetryData();
+                if (_latestState.safety == null) _latestState.safety = new SafetySnapshotData();
+                if (_latestState.telemetry.gas_raw == null) _latestState.telemetry.gas_raw = new GasRawData();
+                if (_latestState.telemetry.sensors == null) _latestState.telemetry.sensors = new SensorStatusFlags();
+
+                if (!string.IsNullOrEmpty(p.hw_mode)) _latestState.hw_mode = p.hw_mode;
+                _latestState.esp32_online = p.esp32_online;
+                _latestState.camera_ready = p.camera_ready;
+                _latestState.estop = p.estop;
+                _latestState.safety.estop_latched = p.estop;
+                _latestState.motion_authorized = p.motion_authorized;
+                if (!string.IsNullOrEmpty(p.owner)) _latestState.safety.owner = p.owner;
+                _latestState.left_pwm = p.left_pwm;
+                _latestState.right_pwm = p.right_pwm;
+                _latestState.servo_deg = p.servo_deg;
+                _latestState.speed_scale = p.speed_scale;
+
+                var t = _latestState.telemetry;
+                t.ultrasonic_cm = p.ultrasonic_cm;
+                t.yaw_deg = p.yaw_deg;
+                t.pitch_deg = p.pitch_deg;
+                t.roll_deg = p.roll_deg;
+                t.temp_c = p.temp_c;
+                t.humidity = p.humidity;
+                t.pressure_hpa = p.pressure_hpa;
+                t.altitude_m = p.altitude_m;
+                t.servo_deg = p.servo_deg;
+                t.tilt_deg = p.tilt_deg;
+                t.fsm_state = p.fsm_state;
+                t.sensor_flags = p.sensor_flags;
+                t.cap_flags = p.cap_flags;
+                t.esp32_cmd_rx_ok = p.esp32_cmd_rx_ok;
+                t.motor_left_cmd = p.motor_left_cmd;
+                t.motor_right_cmd = p.motor_right_cmd;
+                t.sensors.ultrasonic = (p.sensor_flags & 1) != 0;
+                t.sensors.bme280 = (p.sensor_flags & 2) != 0;
+                t.sensors.mpu6050 = (p.sensor_flags & 4) != 0;
+                t.sensors.oled = (p.sensor_flags & 8) != 0;
+                t.gas_raw.mq2_raw = p.mq2_raw;
+                t.gas_raw.mq135_raw = p.mq135_raw;
+
+                _lastStateReceivedRealtime = Time.realtimeSinceStartup;
+                if (!isConnected) SetConnected(true);
+                OnStateReceived?.Invoke(_latestState);
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Zero-backlog single-slot coalescing pump for high-rate drive commands:
+        /// newer joystick frames supersede any unsent older frame so motor latency never queues up.
+        /// </summary>
+        private void EnqueueLatestDriveJson(string json, string description)
+        {
+            bool startPump = false;
+            int gen = _connectionGeneration;
+            lock (_driveCoalesceLock)
+            {
+                _pendingDriveJson = json;
+                _pendingDriveDesc = description;
+                _pendingDriveGen = gen;
+                if (!_drivePumpRunning)
+                {
+                    _drivePumpRunning = true;
+                    startPump = true;
+                }
+            }
+            if (startPump) _ = DrainLatestDrivePumpAsync();
+        }
+
+        private async Task DrainLatestDrivePumpAsync()
+        {
+            while (true)
+            {
+                string nextJson;
+                string nextDesc;
+                int nextGen;
+                lock (_driveCoalesceLock)
+                {
+                    nextJson = _pendingDriveJson;
+                    nextDesc = _pendingDriveDesc;
+                    nextGen = _pendingDriveGen;
+                    _pendingDriveJson = null;
+                    _pendingDriveDesc = null;
+                    if (nextJson == null)
+                    {
+                        _drivePumpRunning = false;
+                        return;
+                    }
+                }
+                if (nextGen != _connectionGeneration) continue;
+                bool sent = await SendRawJsonAsync(nextJson);
+                EnqueueMainThread(() =>
+                {
+                    if (nextGen != _connectionGeneration) return;
+                    if (sent) OperatorCommandsSent++;
+                    LastCommandStatus = nextDesc + (sent ? " sent" : " failed to send");
+                });
+            }
         }
 
         public void ResetEstop()
@@ -773,14 +1110,46 @@ namespace VResQ.Core
                 LastCommandStatus = "Gimbal command requires connected robot";
                 return;
             }
-            string payload = BuildGimbalJogPayload(panVel, tiltVel, stop, dtSec);
-            _ = PostJsonEndpointAsync("/api/vision/command", payload, stop ? "Gimbal STOP" : $"Gimbal JOG ({panVel:F1},{tiltVel:F1})");
+            var telemetry = LatestState?.telemetry;
+            var caps = telemetry?.capabilities;
+            if (caps == null || (!caps.pan_tilt && !caps.pan_tilt_360))
+            {
+                LastCommandStatus = "Gimbal not enabled in ESP32 telemetry";
+                return;
+            }
+            if (gimbalPending && !stop) return;
+            Newtonsoft.Json.Linq.JObject payload;
+            if (caps.pan_tilt_360)
+                payload = Newtonsoft.Json.Linq.JObject.Parse(BuildGimbalJogPayload(panVel, tiltVel, stop, dtSec));
+            else
+            {
+                if (stop || float.IsNaN(panVel) || float.IsNaN(tiltVel) || float.IsInfinity(panVel) || float.IsInfinity(tiltVel)) return;
+                payload = new Newtonsoft.Json.Linq.JObject {
+                    ["servo_type"] = "positional_180",
+                    ["pan_deg"] = Mathf.Clamp(telemetry.servo_deg + Mathf.Clamp(panVel, -1f, 1f) * 10f, 15f, 165f),
+                    ["tilt_deg"] = Mathf.Clamp(telemetry.tilt_deg + Mathf.Clamp(tiltVel, -1f, 1f) * 10f, 45f, 135f)
+                };
+            }
+            payload["claim_camera"] = true;
+            payload["owner"] = cameraCommandOwner;
+            _ = SendGimbalRequestAsync(payload, stop);
+        }
+
+        private readonly string cameraCommandOwner = "unity-camera-" + Guid.NewGuid().ToString("N");
+        private bool gimbalPending;
+
+        private async Task SendGimbalRequestAsync(Newtonsoft.Json.Linq.JObject payload, bool stop)
+        {
+            if (!stop) gimbalPending = true;
+            try { await PostJsonEndpointAsync("/api/vision/command", payload.ToString(), stop ? "Gimbal STOP" : "Gimbal"); }
+            finally { if (!stop) gimbalPending = false; }
         }
 
         private string _lastIrSystemMode = "off";
         private string _lastIrVisionMode = "off";
+        private string _lastDayVisionMode = "off";
 
-        public static string BuildIrSystemControlPayload(string mode, string irVisionMode = null, bool autoCoupleEnhance = true, bool includeWsType = false)
+        public static string BuildIrSystemControlPayload(string mode, string irVisionMode = null, bool autoCoupleEnhance = true, bool includeWsType = false, string dayVisionMode = null)
         {
             var body = new Newtonsoft.Json.Linq.JObject();
             if (includeWsType) body["type"] = "ir_control";
@@ -793,14 +1162,20 @@ namespace VResQ.Core
             if (!string.IsNullOrEmpty(irVisionMode))
             {
                 string vm = irVisionMode.Trim().ToLowerInvariant();
-                if (vm != "off" && vm != "mono_clahe" && vm != "green_nvg") vm = "off";
+                if (vm != "off" && vm != "mono_clahe" && vm != "green_nvg" && vm != "natural_vivid") vm = "off";
                 body["ir_vision_mode"] = vm;
+            }
+            if (!string.IsNullOrEmpty(dayVisionMode))
+            {
+                string dm = dayVisionMode.Trim().ToLowerInvariant();
+                if (dm != "off" && dm != "natural_vivid") dm = "off";
+                body["day_vision_mode"] = dm;
             }
             body["auto_couple_enhance"] = autoCoupleEnhance;
             return body.ToString(Newtonsoft.Json.Formatting.None);
         }
 
-        public void SendIrSystemCommand(string mode, string irVisionMode = null, bool autoCoupleEnhance = true)
+        public void SendIrSystemCommand(string mode, string irVisionMode = null, bool autoCoupleEnhance = true, string dayVisionMode = null)
         {
             if (string.IsNullOrWhiteSpace(robotIp))
             {
@@ -809,15 +1184,28 @@ namespace VResQ.Core
             }
             if (!string.IsNullOrEmpty(mode)) _lastIrSystemMode = mode.Trim().ToLowerInvariant();
             if (!string.IsNullOrEmpty(irVisionMode)) _lastIrVisionMode = irVisionMode.Trim().ToLowerInvariant();
+            if (!string.IsNullOrEmpty(dayVisionMode)) _lastDayVisionMode = dayVisionMode.Trim().ToLowerInvariant();
 
             if (_webSocket != null && _webSocket.State == WebSocketState.Open && _authenticated)
             {
-                string wsJson = BuildIrSystemControlPayload(mode, irVisionMode, autoCoupleEnhance, includeWsType: true);
+                string wsJson = BuildIrSystemControlPayload(mode, irVisionMode, autoCoupleEnhance, includeWsType: true, dayVisionMode: dayVisionMode);
                 _ = SendRawJsonAsync(wsJson);
             }
-            string httpPayload = BuildIrSystemControlPayload(mode, irVisionMode, autoCoupleEnhance, includeWsType: false);
-            string label = !string.IsNullOrEmpty(mode) ? $"IR System ({mode.ToUpperInvariant()})" : $"IR Vision ({irVisionMode})";
+            string httpPayload = BuildIrSystemControlPayload(mode, irVisionMode, autoCoupleEnhance, includeWsType: false, dayVisionMode: dayVisionMode);
+            string label = !string.IsNullOrEmpty(dayVisionMode)
+                ? $"Day Color ({dayVisionMode.ToUpperInvariant()})"
+                : (!string.IsNullOrEmpty(mode) ? $"IR System ({mode.ToUpperInvariant()})" : $"IR Vision ({irVisionMode})");
             _ = PostJsonEndpointAsync("/api/ir/control", httpPayload, label);
+        }
+
+        public string ToggleNaturalVividColor()
+        {
+            string cur = LatestState != null && LatestState.ir != null && !string.IsNullOrEmpty(LatestState.ir.day_vision_mode)
+                ? LatestState.ir.day_vision_mode.Trim().ToLowerInvariant()
+                : _lastDayVisionMode;
+            string next = cur == "natural_vivid" ? "off" : "natural_vivid";
+            SendIrSystemCommand(null, null, autoCoupleEnhance: false, dayVisionMode: next);
+            return next;
         }
 
         public string CycleIrSystemMode()
@@ -848,7 +1236,64 @@ namespace VResQ.Core
                 return;
             }
             string payload = BuildIrNightVisionPayload(irLightMode, irNightEnhance, resetTravel);
-            _ = PostJsonEndpointAsync("/api/vision/command", payload, "IR Night Vision");
+            _ = PostJsonEndpointAsync(resetTravel ? "/api/vision/command" : "/api/ir/control", payload, "IR Night Vision");
+        }
+
+        public static string BuildSensorCalibrationPayload(
+            bool zeroImuLevel = false,
+            bool triggerEsp32Imu = false,
+            bool zeroAltitude = false,
+            bool triggerEsp32Bme = false,
+            bool triggerEsp32I2cRecover = false,
+            string recalibrateGas = null,
+            bool resetOffsets = false)
+        {
+            var obj = new Newtonsoft.Json.Linq.JObject();
+            if (zeroImuLevel) obj["zero_imu_level"] = true;
+            if (triggerEsp32Imu) obj["trigger_esp32_imu"] = true;
+            if (zeroAltitude) obj["zero_altitude"] = true;
+            if (triggerEsp32Bme) obj["trigger_esp32_bme"] = true;
+            if (triggerEsp32I2cRecover) obj["trigger_esp32_i2c_recover"] = true;
+            if (!string.IsNullOrWhiteSpace(recalibrateGas)) obj["recalibrate_gas"] = recalibrateGas.Trim().ToLowerInvariant();
+            if (resetOffsets) obj["reset"] = true;
+            return obj.ToString(Newtonsoft.Json.Formatting.None);
+        }
+
+        public void SendSensorCalibrationCommand(
+            bool zeroImuLevel = false,
+            bool triggerEsp32Imu = false,
+            bool zeroAltitude = false,
+            bool triggerEsp32Bme = false,
+            bool triggerEsp32I2cRecover = false,
+            string recalibrateGas = null,
+            bool resetOffsets = false,
+            string label = "Sensor Calibration")
+        {
+            if (string.IsNullOrWhiteSpace(robotIp))
+            {
+                LastCommandStatus = "Sensor calibration requires connected robot";
+                return;
+            }
+            string payload = BuildSensorCalibrationPayload(
+                zeroImuLevel: zeroImuLevel,
+                triggerEsp32Imu: triggerEsp32Imu,
+                zeroAltitude: zeroAltitude,
+                triggerEsp32Bme: triggerEsp32Bme,
+                triggerEsp32I2cRecover: triggerEsp32I2cRecover,
+                recalibrateGas: recalibrateGas,
+                resetOffsets: resetOffsets);
+            _ = PostJsonEndpointAsync("/api/sensors/calibration", payload, label);
+        }
+
+        public void SendGasRecalibrateCommand(string sensor = "both")
+        {
+            if (string.IsNullOrWhiteSpace(robotIp))
+            {
+                LastCommandStatus = "Gas recalibration requires connected robot";
+                return;
+            }
+            string target = string.IsNullOrWhiteSpace(sensor) ? "both" : sensor.Trim().ToLowerInvariant();
+            _ = PostJsonEndpointAsync($"/api/gas/recalibrate?sensor={Uri.EscapeDataString(target)}", "{}", $"Gas R0 ({target})");
         }
 
         private async Task PostJsonEndpointAsync(string path, string jsonBody, string label)
@@ -866,11 +1311,19 @@ namespace VResQ.Core
                     {
                         bool ok = res.IsSuccessStatusCode;
                         int code = (int)res.StatusCode;
+                        string reason = "";
+                        try
+                        {
+                            var response = Newtonsoft.Json.Linq.JObject.Parse(await res.Content.ReadAsStringAsync());
+                            if ((bool?)response["ok"] == false) ok = false;
+                            reason = (response["detail"] ?? response["reason"])?.ToString() ?? "";
+                        }
+                        catch (Newtonsoft.Json.JsonException) { ok = false; }
                         EnqueueMainThread(() =>
                         {
                             if (gen != _connectionGeneration) return;
                             if (ok) OperatorCommandsSent++;
-                            LastCommandStatus = ok ? $"{label} accepted (HTTP {code})" : $"{label} rejected (HTTP {code})";
+                            LastCommandStatus = ok ? $"{label} accepted (HTTP {code})" : $"{label} rejected (HTTP {code}) {reason}";
                         });
                     }
                 }
@@ -1000,8 +1453,6 @@ namespace VResQ.Core
                                 {
                                     _authenticated = true;
                                     AssignedWsOwner = ExtractJsonStringField(rawJson, "owner");
-                                    if (ControlLeaseRequested)
-                                        _ = SendRawJsonAsync("{\"type\":\"lease\",\"ttl_s\":1.2,\"takeover\":true}");
                                 }
                                 else if (rawJson.Contains("\"command_ack\"") && HandleCommandAckFromSource(rawJson, targetIp, targetPort, effectiveGen))
                                 {
@@ -1009,7 +1460,8 @@ namespace VResQ.Core
                                 }
                                 else
                                 {
-                                    ProcessIncomingJsonWithSource(rawJson, updateRttFromDelta: false, targetIp, targetPort, effectiveGen);
+                                    if (ProcessIncomingJsonWithSource(rawJson, updateRttFromDelta: false, targetIp, targetPort, effectiveGen))
+                                        _lastWsStateReceivedRealtime = Time.realtimeSinceStartup;
                                 }
                             });
                         }
@@ -1034,6 +1486,7 @@ namespace VResQ.Core
                             _webSocket = null;
                             _authenticated = false;
                             AssignedWsOwner = "";
+                            ControlLeaseRequested = false;
                             SetConnected(false);
                         }
                     }
@@ -1264,6 +1717,7 @@ namespace VResQ.Core
                 int generation = _connectionGeneration;
                 int pollRegistryGen = VResqNodeRegistry.Shared.ActiveEndpointGeneration;
                 string url = $"http://{targetIp}:{targetPort}/api/state";
+                float stateReceivedBeforePoll = _lastStateReceivedRealtime;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 string json = await _httpClient.GetStringAsync(url);
                 sw.Stop();
@@ -1274,6 +1728,7 @@ namespace VResQ.Core
                     EnqueueMainThread(() =>
                     {
                         if (generation != _connectionGeneration || targetIp != robotIp || targetPort != port) return;
+                        if (_lastStateReceivedRealtime != stateReceivedBeforePoll) return;
                         latencyMs = rtt;
                         ProcessIncomingJsonWithSource(json, updateRttFromDelta: false, targetIp, targetPort, pollRegistryGen);
                     });

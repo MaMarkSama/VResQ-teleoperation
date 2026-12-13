@@ -30,16 +30,16 @@ public static class VResqHMIBuilder
             if (old != null) Object.DestroyImmediate(old.gameObject);
         }
 
-        Color cPanel = new Color(0.015f, 0.045f, 0.085f, 0.96f);
-        Color cCard = new Color(0.035f, 0.095f, 0.165f, 0.94f);
-        Color cCyan = new Color(0.0f, 0.92f, 1.0f, 1.0f);
-        Color cCyanDim = new Color(0.0f, 0.72f, 0.88f, 0.55f);
-        Color cGreen = new Color(0.06f, 0.52f, 0.30f, 0.96f);
-        Color cAmber = new Color(0.55f, 0.36f, 0.04f, 0.96f);
-        Color cRed = new Color(0.68f, 0.08f, 0.14f, 0.96f);
-        Color cBtn = new Color(0.05f, 0.22f, 0.34f, 0.96f);
-        Color cSwarm = new Color(0.04f, 0.34f, 0.38f, 0.96f);
-        Color cHand = new Color(0.16f, 0.18f, 0.42f, 0.96f);
+        Color cPanel = VResqCyberStyle.BgCarbonSolid;
+        Color cCard = VResqCyberStyle.BgCard;
+        Color cCyan = VResqCyberStyle.AccentIce;
+        Color cCyanDim = VResqCyberStyle.AccentIceSoft;
+        Color cGreen = VResqCyberStyle.BtnEmerald;
+        Color cAmber = VResqCyberStyle.BtnAmber;
+        Color cRed = VResqCyberStyle.BtnCrimson;
+        Color cBtn = VResqCyberStyle.BtnBase;
+        Color cSwarm = VResqCyberStyle.BtnCyan;
+        Color cHand = new Color(0.14f, 0.16f, 0.36f, 0.96f);
 
         // 1. Upgrade Deadman_Pill on BottomPanel_Controls into clickable ARM DRIVE + SPECIAL OPS buttons
         Transform bottom = root.transform.Find("BottomPanel_Controls");
@@ -70,7 +70,7 @@ public static class VResqHMIBuilder
         // 2. Always-Visible Thin HMI Hand & Interlock Ribbon (between TopBar +534 and Nav +569, non-blocking)
         var ribbon = Rect("HMI_Hand_Ribbon", root.transform, new Vector2(0f, 551f), new Vector2(1740f, 30f));
         var ribbonImg = ribbon.gameObject.AddComponent<Image>();
-        ribbonImg.color = new Color(0.01f, 0.04f, 0.07f, 0.90f);
+        VResqCyberStyle.ApplyPill(ribbonImg, VResqCyberStyle.BgCarbon);
         ribbonImg.raycastTarget = false;
 
         special.handRibbonPoseText = Label(ribbon, "HANDS: STANDBY", new Vector2(-600f, 0f), new Vector2(500f, 26f), 14, cCyan, TextAlignmentOptions.MidlineLeft);
@@ -118,7 +118,7 @@ public static class VResqHMIBuilder
         var drawer = Rect("Special_Ops_Drawer", root.transform, new Vector2(0f, 8f), new Vector2(1380f, 760f));
         drawer.localPosition = new Vector3(0f, 8f, -28f);
         var drawerImg = drawer.gameObject.AddComponent<Image>();
-        drawerImg.color = cPanel;
+        VResqCyberStyle.ApplyPanel(drawerImg, cPanel);
         drawerImg.raycastTarget = true;
         AddBorder(drawer, new Vector2(1380f, 760f), cCyan, 2.5f);
 
@@ -265,7 +265,7 @@ public static class VResqHMIBuilder
     {
         var rt = Rect(name, parent, pos, size);
         var img = rt.gameObject.AddComponent<Image>();
-        img.color = bg;
+        VResqCyberStyle.ApplyButton(img, bg);
         img.raycastTarget = true;
         var btn = rt.gameObject.AddComponent<Button>();
         btn.targetGraphic = img;

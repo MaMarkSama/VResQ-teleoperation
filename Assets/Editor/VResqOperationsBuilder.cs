@@ -4,6 +4,7 @@ using UnityEditor;
 using UnityEngine;
 using UnityEngine.UI;
 using VResQ.Core;
+using VResQ.HMI;
 
 public static class VResqOperationsBuilder
 {
@@ -19,13 +20,14 @@ public static class VResqOperationsBuilder
         }
         var live = new List<GameObject>();
         foreach (Transform child in hud.transform)
-            if (child.name != "Curved_Surround_Screen" && child.name != "Video_Data_Controls") live.Add(child.gameObject);
+            if (child.name != "Curved_Surround_Screen" && child.name != "Video_Data_Controls" && child.name != "UnifiedOperationV3_Canvas")
+                live.Add(child.gameObject);
         view.liveSections = live.ToArray();
         var feedback = hud.GetComponent<VResqUIFeedback>() ?? hud.gameObject.AddComponent<VResqUIFeedback>();
         feedback.output = Text(hud.transform, "", new Vector2(0, -656), new Vector2(1740, 36), 20);
         feedback.output.name = "Operations_Feedback";
         var navigation = Rect("Operations_Navigation", hud.transform, new Vector2(0, 600), new Vector2(1740, 62));
-        navigation.gameObject.AddComponent<Image>().color = new Color(.015f, .045f, .055f, .98f);
+        VResqCyberStyle.ApplyPanel(navigation.gameObject.AddComponent<Image>(), VResqCyberStyle.BgCarbonSolid);
         string[] names = { "Live", "Telemetry", "Protocol", "Swarm", "System", "Controls", "Command" };
         view.tabs = new Button[names.Length];
         for (int i = 0; i < names.Length; i++) view.tabs[i] = Button(navigation, names[i], -750 + i * 214, 0, 200);
@@ -35,7 +37,7 @@ public static class VResqOperationsBuilder
         UnityEditor.Events.UnityEventTools.AddPersistentListener(settingsButton.onClick, hud.ToggleSettingsModal);
         var panel = Rect("Operations_Data", hud.transform, Vector2.zero, new Vector2(1740, 1020));
         panel.localPosition = new Vector3(0, 0, -8);
-        panel.gameObject.AddComponent<Image>().color = new Color(.015f, .04f, .055f, .99f);
+        VResqCyberStyle.ApplyPanel(panel.gameObject.AddComponent<Image>(), VResqCyberStyle.BgCarbonSolid);
         view.panel = panel.gameObject;
         var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(SwarmCommandCenterEditor.PrefabPath);
         if (prefab == null) throw new System.InvalidOperationException("Swarm Command Center prefab is missing.");
@@ -235,10 +237,12 @@ public static class VResqOperationsBuilder
     {
         var root = Rect(name, parent, new Vector2(x, y), new Vector2(width, 52));
         var image = root.gameObject.AddComponent<Image>();
-        image.color = new Color(.05f, .12f, .17f);
+        VResqCyberStyle.ApplyButton(image, VResqCyberStyle.BtnBase);
         var button = root.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
-        Text(root, name, Vector2.zero, new Vector2(width - 20, 48), 24).alignment = TextAlignmentOptions.Center;
+        var lbl = Text(root, name, Vector2.zero, new Vector2(width - 20, 48), 22);
+        lbl.alignment = TextAlignmentOptions.Center;
+        lbl.fontStyle = FontStyles.Bold;
         return button;
     }
 }

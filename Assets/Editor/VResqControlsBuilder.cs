@@ -2,6 +2,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 using VResQ.Control;
+using VResQ.HMI;
 
 public static class VResqControlsBuilder
 {
@@ -9,29 +10,50 @@ public static class VResqControlsBuilder
     {
         var root = Rect("Operator_Controls", parent, Vector2.zero, new Vector2(1610, 740));
         var control = root.gameObject.AddComponent<VResqControlPanel>();
-        control.speed = Slider(root, "Speed limit", -420, 215, .2f, 1);
-        control.deadzone = Slider(root, "Stick deadzone", -420, 95, .05f, .5f);
+
+        // Left & Right Aether-Titanium chamfered cards (non-raycast decorative frames)
+        CardFrame(root, "Card_DriveTuning", new Vector2(-420, -45), new Vector2(740, 620), VResqCyberStyle.BgCard, VResqCyberStyle.AccentIce);
+        CardFrame(root, "Card_MappingAndSafety", new Vector2(410, -45), new Vector2(740, 620), VResqCyberStyle.BgCard, VResqCyberStyle.AccentAmber);
+
+        control.speed = Slider(root, "Speed limit", -420, 195, .2f, 1);
+        control.deadzone = Slider(root, "Stick deadzone", -420, 85, .05f, .5f);
         control.steering = Slider(root, "Steering gain", -420, -25, .2f, 1.5f);
-        control.servo = Slider(root, "Servo pan", -420, -145, 20, 160);
-        control.grip = Toggle(root, "Hold left grip to drive", -420, -235);
-        control.invertDrive = Toggle(root, "Invert forward / reverse", -420, -295);
-        control.invertSteering = Toggle(root, "Invert steering", -420, -355);
+        control.servo = Slider(root, "Servo pan", -420, -135, 20, 160);
+        control.grip = Toggle(root, "Hold left grip to drive", -420, -220);
+        control.invertDrive = Toggle(root, "Invert forward / reverse", -420, -276);
+        control.invertSteering = Toggle(root, "Invert steering", -420, -332);
         control.mapping = new TMP_Dropdown[4];
         string[] names = { "A", "X", "Y", "Right stick click" };
         for (int i = 0; i < 4; i++)
         {
-            Label(root, names[i], new Vector2(430, 250 - i * 110), new Vector2(650, 38));
-            control.mapping[i] = Dropdown(root, "Mapping_" + i, new Vector2(430, 200 - i * 110), 650);
+            Label(root, names[i], new Vector2(410, 232 - i * 102), new Vector2(660, 34));
+            control.mapping[i] = Dropdown(root, "Mapping_" + i, new Vector2(410, 186 - i * 102), 660);
         }
-        control.arm = Button(root, "Arm and return Live", new Vector2(400, -255), 660);
-        control.stop = Button(root, "E-STOP", new Vector2(220, -330), 300);
-        control.stop.image.color = new Color(.65f, .06f, .12f);
-        control.reset = Button(root, "Reset E-stop", new Vector2(580, -330), 300);
-        control.save = Button(root, "Save profile", new Vector2(400, -445), 660);
-        control.headsetTest = Button(root, "Headset-only test", new Vector2(-420, -445), 680);
+        control.backToLive = Button(root, "<< Return to Live", new Vector2(235, -242), 315);
+        control.backToLive.image.color = VResqCyberStyle.BtnCyan;
+        control.arm = Button(root, "Arm and return Live", new Vector2(585, -242), 315);
+        control.arm.image.color = VResqCyberStyle.BtnEmerald;
+        control.stop = Button(root, "E-STOP", new Vector2(235, -314), 315);
+        control.stop.image.color = VResqCyberStyle.BtnCrimson;
+        control.reset = Button(root, "Reset E-stop", new Vector2(585, -314), 315);
+        control.reset.image.color = VResqCyberStyle.BtnAmber;
+        control.save = Button(root, "Save profile", new Vector2(410, -430), 665);
+        control.headsetTest = Button(root, "Headset-only test", new Vector2(-420, -430), 680);
         control.live = Label(root, "DISARMED", new Vector2(0, 365), new Vector2(1610, 138));
-        control.live.fontSize = 23;
+        control.live.fontSize = 22;
         return root.gameObject;
+    }
+
+    private static void CardFrame(Transform parent, string name, Vector2 pos, Vector2 size, Color bg, Color accent)
+    {
+        var card = Rect(name, parent, pos, size);
+        var img = card.gameObject.AddComponent<Image>();
+        VResqCyberStyle.ApplyPanel(img, bg);
+        img.raycastTarget = false;
+        var topLine = Rect("TopAccent", card, new Vector2(0, size.y * 0.5f - 2f), new Vector2(size.x * 0.88f, 3f));
+        var topImg = topLine.gameObject.AddComponent<Image>();
+        topImg.color = accent;
+        topImg.raycastTarget = false;
     }
 
     public static TMP_Dropdown Dropdown(Transform parent, string name, Vector2 position, float width)
@@ -58,10 +80,12 @@ public static class VResqControlsBuilder
     {
         var root = Rect(name, parent, position, new Vector2(width, 54));
         var image = root.gameObject.AddComponent<Image>();
-        image.color = new Color(.035f, .3f, .33f);
+        VResqCyberStyle.ApplyButton(image, VResqCyberStyle.BtnBase);
         var button = root.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
-        Label(root, name, Vector2.zero, new Vector2(width - 24, 48)).alignment = TextAlignmentOptions.Center;
+        var lbl = Label(root, name, Vector2.zero, new Vector2(width - 24, 48));
+        lbl.alignment = TextAlignmentOptions.Center;
+        lbl.fontStyle = FontStyles.Bold;
         return button;
     }
 

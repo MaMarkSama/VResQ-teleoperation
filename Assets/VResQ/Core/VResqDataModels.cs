@@ -103,9 +103,29 @@ namespace VResQ.Core
         public float baseline_adc;
         public float ratio_to_baseline;
         public float z_score;
+        public int relative_index;
+        public int calibration_progress_pct;
+        public string label_en;
+        public string label_th;
+        public string summary_th;
         public bool anomaly;
         public bool certified_gas_measurement;
         public string disclaimer;
+    }
+
+    [Serializable]
+    public class SensorCalibrationData
+    {
+        public string node_uid;
+        public float temp_offset_c;
+        public float humidity_offset_pct;
+        public float pressure_offset_hpa;
+        public float sea_level_hpa = 1013.25f;
+        public float pitch_offset_deg;
+        public float roll_offset_deg;
+        public float yaw_offset_deg;
+        public float ultrasonic_offset_cm;
+        public string calibrated_utc;
     }
 
     [Serializable]
@@ -193,10 +213,26 @@ namespace VResQ.Core
     }
 
     [Serializable]
+    public class HazardRiskItem
+    {
+        public string level;
+        public string status;
+        public string label;
+        public string label_th;
+        public string detail;
+        public float risk_score;
+    }
+
+    [Serializable]
     public class AnalyticsData
     {
         public string floor_name;
+        public float dew_point_c;
+        public string narrative_th;
         public AirQualityData air = new AirQualityData();
+        public HazardRiskItem fire = new HazardRiskItem();
+        public HazardRiskItem flood = new HazardRiskItem();
+        public HazardRiskItem terrain = new HazardRiskItem();
         public SurvivabilityData survivability = new SurvivabilityData();
         public TractionAnalyticsData traction = new TractionAnalyticsData();
         public GasSensorsAnalyticsData gas_sensors = new GasSensorsAnalyticsData();
@@ -304,6 +340,9 @@ namespace VResQ.Core
         public bool ir_light_active;
         public bool ir_night_enhance;
         public string ir_vision_mode = "off";
+        public string day_vision_mode = "off";
+        public bool natural_vivid_enabled;
+        public bool natural_vivid_active;
         public float mean_luma = -1f;
         public float ir_continuous_on_s;
         public bool ir_thermal_warning;
@@ -343,6 +382,11 @@ namespace VResQ.Core
         public float battery_v = 12.2f;
         public float last_command_age_ms;
         public float last_telem_age_ms;
+        public string telemetry_status;
+        public bool HasFreshTelemetry => !string.IsNullOrEmpty(telemetry_status)
+            ? telemetry_status == "live" || telemetry_status == "simulated"
+            : hw_mode == "SIM" || hw_mode == "UNITY-SIM" ||
+                (esp32_online && last_telem_age_ms >= 0f && last_telem_age_ms < 1200f);
         public string active_action;
         public int mode = 1;
         public float pose_x;
@@ -353,6 +397,7 @@ namespace VResQ.Core
         public SensorStatusDetail sensor_status = new SensorStatusDetail();
         public EnvironmentData environment = new EnvironmentData();
         public IrSystemStatusData ir = new IrSystemStatusData();
+        public SensorCalibrationData sensor_calibration = new SensorCalibrationData();
         public bool radar_active;
 
         [NonSerialized]

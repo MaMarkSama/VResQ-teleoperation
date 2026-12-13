@@ -11,7 +11,7 @@ namespace VResQ.Control
         public Slider speed, deadzone, steering, servo;
         public Toggle grip, invertDrive, invertSteering;
         public TMP_Dropdown[] mapping;
-        public Button arm, stop, reset, save, headsetTest;
+        public Button arm, backToLive, stop, reset, save, headsetTest;
         public TextMeshProUGUI live;
         private VResqFrameworkConfig config;
         private VResqTeleopController controller;
@@ -46,8 +46,9 @@ namespace VResQ.Control
             {
                 if (controller == null) return;
                 controller.SetDriveArmed(true);
-                if (controller.DriveArmed) GetComponentInParent<VResqOperationsPanel>()?.Show("Live");
+                if (controller.DriveArmed) ReturnToLive();
             });
+            if (backToLive != null) backToLive.onClick.AddListener(ReturnToLive);
             if (stop != null) stop.onClick.AddListener(() => { controller?.SetDriveArmed(false); controller?.ActionEmergencyStop(); });
             if (reset != null) reset.onClick.AddListener(() => client?.ResetEstop());
             if (save != null) save.onClick.AddListener(() => config?.SaveProfile());
@@ -93,8 +94,23 @@ namespace VResQ.Control
             }
         }
 
+        public void ReturnToLive()
+        {
+            var shell = FindFirstObjectByType<VResQ.SwarmCommandCenter.UnifiedOperationShellController>();
+            var hud = GetComponentInParent<RescueRobotVRHUD>();
+            if (shell != null && hud != null && shell.legacyVrHud == hud)
+                shell.SelectTab(VResQ.SwarmCommandCenter.UnifiedOperationTab.Live);
+            else
+                GetComponentInParent<VResqOperationsPanel>()?.Show("Live");
+        }
+
         private void Update()
         {
+            if (UnityEngine.InputSystem.Keyboard.current?.escapeKey.wasPressedThisFrame == true)
+            {
+                ReturnToLive();
+                return;
+            }
             if (config == null || controller == null || client == null || live == null) return;
             if (Time.unscaledTime < _nextLiveRefresh) return;
             _nextLiveRefresh = Time.unscaledTime + 0.15f;

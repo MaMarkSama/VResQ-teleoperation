@@ -7,6 +7,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.UI;
 using VResQ.Core;
+using VResQ.HMI;
 using VResQ.SwarmCommandCenter;
 using VResQ.SwarmCommandCenter.Fleet;
 using VResQ.SwarmCommandCenter.Networking;
@@ -293,18 +294,29 @@ public static class UnifiedOperationV3Editor
         rt.sizeDelta = new Vector2(1500f, 820f);
         canvasObj.AddComponent<GraphicRaycaster>();
 
-        // 1. Opaque Persistent Top Unified Shell Bar (V3.1: lifted & solid opaque so zero legacy header bleed-through)
-        Color solidNavy = new Color(0.043f, 0.067f, 0.125f, 1.0f);
-        Color solidGraphite = new Color(0.094f, 0.133f, 0.204f, 1.0f);
-        var topBar = CreatePanel(canvasObj.transform, "UnifiedTopBar", new Vector2(0f, 386f), new Vector2(1480f, 74f), solidNavy);
-        shell.topShellStatusText = CreateText(topBar.transform, "TopShellStatus", new Vector2(-280f, 19f), new Vector2(880f, 26f), 14f, CommandCenterTheme.AccentCyan, "V-RESQ V3.1 | PILOT | default-local | AUTO:OFF");
+        // 1. Opaque Persistent Top Unified Shell Bar (Aether-Titanium MK-VI)
+        VResqStyleAssetGenerator.EnsureAllAssetsGenerated();
+        Color solidNavy = VResqCyberStyle.BgCarbonSolid;
+        Color solidGraphite = VResqCyberStyle.BgCard;
+        var topBar = CreatePanel(canvasObj.transform, "UnifiedTopBar", new Vector2(0f, 388f), new Vector2(1480f, 76f), solidNavy);
+        var topGlow = new GameObject("UnifiedTopGlow", typeof(RectTransform), typeof(Image));
+        topGlow.transform.SetParent(topBar.transform, false);
+        var glowRt = topGlow.GetComponent<RectTransform>();
+        glowRt.anchoredPosition = new Vector2(0f, 36.5f);
+        glowRt.sizeDelta = new Vector2(1420f, 3f);
+        var glowImg = topGlow.GetComponent<Image>();
+        glowImg.color = VResqCyberStyle.AccentIce;
+        glowImg.raycastTarget = false;
+        shell.topShellStatusText = CreateText(topBar.transform, "TopShellStatus", new Vector2(-280f, 19f), new Vector2(880f, 26f), 15f, VResqCyberStyle.AccentIce, "V-RESQ MK-VI | PILOT | default-local | AUTO:OFF");
+        shell.topShellStatusText.fontStyle = FontStyles.Bold;
         shell.topShellStatusText.textWrappingMode = TextWrappingModes.NoWrap;
         shell.topShellStatusText.overflowMode = TextOverflowModes.Ellipsis;
-        shell.provenanceBadgeText = CreateText(topBar.transform, "ProvenanceBadge", new Vector2(315f, 19f), new Vector2(280f, 26f), 13f, CommandCenterTheme.StatusAmber, "PROV: UNAVAILABLE");
+        shell.provenanceBadgeText = CreateText(topBar.transform, "ProvenanceBadge", new Vector2(315f, 19f), new Vector2(280f, 26f), 14f, VResqCyberStyle.AccentAmber, "PROV: UNAVAILABLE");
+        shell.provenanceBadgeText.fontStyle = FontStyles.Bold;
         shell.provenanceBadgeText.textWrappingMode = TextWrappingModes.NoWrap;
 
         // Global Red E-STOP button always reachable in every layout
-        CreateButton(topBar.transform, "UnifiedGlobalEStop", "E-STOP", new Vector2(650f, 0f), new Vector2(140f, 52f), CommandCenterTheme.SafetyRed, 16f);
+        CreateButton(topBar.transform, "UnifiedGlobalEStop", "E-STOP", new Vector2(650f, 0f), new Vector2(144f, 52f), VResqCyberStyle.BtnCrimson, 17f);
 
         // 6 Layout Mode Switcher buttons + Workspace Reset button along bottom row of top bar
         var layouts = (OperationLayoutMode[])Enum.GetValues(typeof(OperationLayoutMode));
@@ -313,21 +325,22 @@ public static class UnifiedOperationV3Editor
             var lm = layouts[i];
             float lx = -635f + i * 130f;
             CreateButton(topBar.transform, "Layout_" + lm, OperationLayoutManager.LayoutLabel(lm),
-                new Vector2(lx, -18f), new Vector2(122f, 28f), CommandCenterTheme.BorderSlate, 12f);
+                new Vector2(lx, -18f), new Vector2(122f, 28f), VResqCyberStyle.BtnBase, 12.5f);
         }
-        CreateButton(topBar.transform, "Layout_Reset", "RESET", new Vector2(180f, -18f), new Vector2(82f, 28f), solidGraphite, 11f);
-        CreateButton(topBar.transform, "Drawer_Expand", "EXPAND", new Vector2(272f, -18f), new Vector2(88f, 28f), solidGraphite, 11f);
-        CreateButton(topBar.transform, "Cam_Fullscreen", "FULL CAM", new Vector2(372f, -18f), new Vector2(96f, 28f), solidGraphite, 11f);
+        CreateButton(topBar.transform, "Layout_Reset", "RESET", new Vector2(180f, -18f), new Vector2(82f, 28f), solidGraphite, 12f);
+        CreateButton(topBar.transform, "Drawer_Expand", "EXPAND", new Vector2(272f, -18f), new Vector2(88f, 28f), solidGraphite, 12f);
+        CreateButton(topBar.transform, "Cam_Fullscreen", "FULL CAM", new Vector2(372f, -18f), new Vector2(96f, 28f), VResqCyberStyle.BtnCyan, 12f);
 
         // 2. Opaque 13-Tab Operation Navigation Strip right below top bar
-        var tabBar = CreatePanel(canvasObj.transform, "UnifiedTabBar", new Vector2(0f, 326f), new Vector2(1480f, 38f), solidGraphite);
+        var tabBar = CreatePanel(canvasObj.transform, "UnifiedTabBar", new Vector2(0f, 324f), new Vector2(1480f, 42f), solidGraphite);
         var tabs = (UnifiedOperationTab[])Enum.GetValues(typeof(UnifiedOperationTab));
         for (int i = 0; i < tabs.Length; i++)
         {
             var tb = tabs[i];
             float tx = -675f + i * 112f;
+            Color tabBg = tb == UnifiedOperationTab.Live ? VResqCyberStyle.BtnCyan : VResqCyberStyle.BtnBase;
             CreateButton(tabBar.transform, "Tab_" + tb, UnifiedOperationShellController.TabLabel(tb),
-                new Vector2(tx, 0f), new Vector2(106f, 28f), solidNavy, 12f);
+                new Vector2(tx, 0f), new Vector2(106f, 32f), tabBg, 13f);
         }
 
         // 3. Opaque Centered Expandable Unified Drawer Panel (V3.1: alpha=1.0, 980px wide so left/right HUD wings stay readable)
@@ -358,7 +371,7 @@ public static class UnifiedOperationV3Editor
         rt.anchoredPosition = pos;
         rt.sizeDelta = size;
         var img = go.AddComponent<Image>();
-        img.color = color;
+        VResqCyberStyle.ApplyPanel(img, color);
         return go;
     }
 
@@ -385,10 +398,13 @@ public static class UnifiedOperationV3Editor
         rt.anchoredPosition = pos;
         rt.sizeDelta = size;
         var img = go.AddComponent<Image>();
-        img.color = bgColor;
+        VResqCyberStyle.ApplyButton(img, bgColor);
         var btn = go.AddComponent<Button>();
-        var txt = CreateText(go.transform, "Label", Vector2.zero, size - new Vector2(8f, 4f), fontSize, CommandCenterTheme.TextPrimary, label);
+        btn.targetGraphic = img;
+        var txt = CreateText(go.transform, "Label", Vector2.zero, size - new Vector2(8f, 4f), fontSize, VResqCyberStyle.TextPrimary, label);
         txt.alignment = TextAlignmentOptions.Center;
+        txt.fontStyle = FontStyles.Bold;
+        txt.raycastTarget = false;
         return btn;
     }
 

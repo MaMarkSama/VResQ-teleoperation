@@ -8,6 +8,7 @@ using UnityEngine.EventSystems;
 using UnityEngine.XR.Interaction.Toolkit.UI;
 using VResQ.Core;
 using VResQ.Control;
+using VResQ.HMI;
 using VResQ.Video;
 
 public static class VResqAutoSetup
@@ -68,17 +69,21 @@ public static class VResqAutoSetup
         presentation.cameraShader = AssetDatabase.LoadAssetAtPath<Shader>("Assets/VResQ/Video/VResqCameraDisplay.shader");
         Transform old = root.transform.Find("Video_Data_Controls");
         if (old != null) Undo.DestroyObjectImmediate(old.gameObject);
-        var panel = Rect("Video_Data_Controls", root.transform, new Vector2(0, -580), new Vector2(1740, 84));
-        panel.gameObject.AddComponent<Image>().color = new Color(.02f, .055f, .08f, .97f);
-        presentation.backgroundToggle = MakeToggle(panel, "Headset view", -730);
-        presentation.monitorToggle = MakeToggle(panel, "Robot monitor", -470);
-        Label(panel, "Brightness", new Vector2(-235, 0), new Vector2(130, 32));
-        var sliderRect = Rect("Brightness", panel, new Vector2(-50, 0), new Vector2(220, 30));
-        var rail = Rect("Rail", sliderRect, Vector2.zero, new Vector2(220, 6));
-        rail.gameObject.AddComponent<Image>().color = new Color(.2f, .4f, .45f);
-        var handle = Rect("Handle", sliderRect, Vector2.zero, new Vector2(20, 30));
+        VResqStyleAssetGenerator.EnsureAllAssetsGenerated();
+        var panel = Rect("Video_Data_Controls", root.transform, new Vector2(0, -580), new Vector2(1740, 82));
+        VResqCyberStyle.ApplyPanel(panel.gameObject.AddComponent<Image>(), VResqCyberStyle.BgCarbon);
+        var topAccent = Rect("TopAccent", panel, new Vector2(0, 39.5f), new Vector2(1680, 2.5f)).gameObject.AddComponent<Image>();
+        topAccent.color = VResqCyberStyle.AccentIceSoft;
+        topAccent.raycastTarget = false;
+        presentation.backgroundToggle = MakeToggle(panel, "Headset view", -745);
+        presentation.monitorToggle = MakeToggle(panel, "Robot monitor", -515);
+        Label(panel, "BRIGHTNESS", new Vector2(-295, 0), new Vector2(120, 32)).color = VResqCyberStyle.AccentIce;
+        var sliderRect = Rect("Brightness", panel, new Vector2(-120, 0), new Vector2(200, 26));
+        var rail = Rect("Rail", sliderRect, Vector2.zero, new Vector2(200, 8));
+        VResqCyberStyle.ApplyPill(rail.gameObject.AddComponent<Image>(), VResqCyberStyle.BgCardElevated);
+        var handle = Rect("Handle", sliderRect, Vector2.zero, new Vector2(20, 28));
         var handleImage = handle.gameObject.AddComponent<Image>();
-        handleImage.color = new Color(.2f, 1f, .8f);
+        VResqCyberStyle.ApplyButton(handleImage, VResqCyberStyle.AccentIce);
         var slider = sliderRect.gameObject.AddComponent<Slider>();
         slider.minValue = .5f;
         slider.maxValue = 2f;
@@ -86,16 +91,19 @@ public static class VResqAutoSetup
         slider.targetGraphic = handleImage;
         slider.value = config.Profile.cameraBrightness;
         presentation.brightnessSlider = slider;
-        presentation.nextCameraButton = MakeButton(panel, "Next camera", 130);
-        presentation.autoCameraButton = MakeButton(panel, "Auto camera", 265);
-        presentation.statusText = Label(panel, "Camera waiting | Headset view waiting", new Vector2(510, 0), new Vector2(350, 66));
+        presentation.nextCameraButton = MakeButton(panel, "Next camera", 75);
+        presentation.autoCameraButton = MakeButton(panel, "Auto camera", 225);
+        presentation.statusText = Label(panel, "Camera waiting | Headset view waiting", new Vector2(515, 0), new Vector2(390, 56));
         presentation.statusText.fontSize = 14;
-        var reset = Rect("Reset diagnostics", panel, new Vector2(790, 0), new Vector2(130, 36));
+        presentation.statusText.color = VResqCyberStyle.TextMuted;
+        var reset = Rect("Reset diagnostics", panel, new Vector2(785, 0), new Vector2(142, 40));
         var resetImage = reset.gameObject.AddComponent<Image>();
-        resetImage.color = new Color(.08f, .25f, .28f);
+        VResqCyberStyle.ApplyButton(resetImage, VResqCyberStyle.BtnBase);
         presentation.resetDiagnostics = reset.gameObject.AddComponent<Button>();
         presentation.resetDiagnostics.targetGraphic = resetImage;
-        Label(reset, "Reset counters", Vector2.zero, new Vector2(120, 32)).fontSize = 14;
+        var resetLbl = Label(reset, "Reset counters", Vector2.zero, new Vector2(132, 32));
+        resetLbl.fontSize = 14;
+        resetLbl.alignment = TextAlignmentOptions.Center;
         presentation.backgroundToggle.SetIsOnWithoutNotify(config.Profile.headsetPassthrough);
         presentation.monitorToggle.SetIsOnWithoutNotify(config.Profile.robotMonitorVisible);
         VResqOperationsBuilder.Configure(hud);
@@ -136,6 +144,22 @@ public static class VResqAutoSetup
             EditorSceneManager.SaveScene(config.gameObject.scene);
         }
         VResqVideoRecoveryChecks.VerifyLiveCamera();
+        BuildWindows();
+    }
+
+    [MenuItem("V-ResQ/Rebuild Futuristic HUD + Verify + Build Windows", false, 5)]
+    public static void RebuildFuturisticAndBuildWindows()
+    {
+        if (System.IO.File.Exists("Assets/Scenes/BasicScene.unity"))
+        {
+            EditorSceneManager.OpenScene("Assets/Scenes/BasicScene.unity");
+            HUDBuilderEditor.RebuildSceneCleanly();
+        }
+        EditorSceneManager.OpenScene("Assets/Scenes/SampleScene.unity");
+        HUDBuilderEditor.RebuildSceneCleanly();
+        UnifiedOperationV3Editor.IntegrateIntoSampleScene();
+        BuildConfiguredScenes();
+        VResqParityAndGasTests.RunAll();
         BuildWindows();
     }
 
@@ -187,12 +211,13 @@ public static class VResqAutoSetup
 
     private static Toggle MakeToggle(Transform parent, string name, float x)
     {
-        var root = Rect(name, parent, new Vector2(x, 0), new Vector2(240, 36));
-        var box = Rect("Box", root, new Vector2(-105, 0), new Vector2(26, 26)).gameObject.AddComponent<Image>();
-        box.color = new Color(.2f, .35f, .4f);
+        var root = Rect(name, parent, new Vector2(x, 0), new Vector2(215, 38));
+        var box = Rect("Box", root, new Vector2(-92, 0), new Vector2(26, 26)).gameObject.AddComponent<Image>();
+        VResqCyberStyle.ApplyCard(box, VResqCyberStyle.BgCardElevated);
         var mark = Rect("Check", box.transform, Vector2.zero, new Vector2(16, 16)).gameObject.AddComponent<Image>();
-        mark.color = new Color(.2f, 1f, .8f);
-        Label(root, name, new Vector2(20, 0), new Vector2(195, 36));
+        mark.color = VResqCyberStyle.AccentEmerald;
+        mark.raycastTarget = false;
+        Label(root, name, new Vector2(18, 0), new Vector2(178, 36)).fontSize = 16;
         var toggle = root.gameObject.AddComponent<Toggle>();
         toggle.targetGraphic = box;
         toggle.graphic = mark;
@@ -201,12 +226,14 @@ public static class VResqAutoSetup
 
     private static Button MakeButton(Transform parent, string name, float x)
     {
-        var rect = Rect(name, parent, new Vector2(x, 0), new Vector2(130, 36));
+        var rect = Rect(name, parent, new Vector2(x, 0), new Vector2(138, 40));
         var image = rect.gameObject.AddComponent<Image>();
-        image.color = new Color(.08f, .25f, .28f);
+        VResqCyberStyle.ApplyButton(image, VResqCyberStyle.BtnBase);
         var button = rect.gameObject.AddComponent<Button>();
         button.targetGraphic = image;
-        Label(rect, name, Vector2.zero, new Vector2(120, 32)).fontSize = 14;
+        var lbl = Label(rect, name, Vector2.zero, new Vector2(128, 32));
+        lbl.fontSize = 14;
+        lbl.alignment = TextAlignmentOptions.Center;
         return button;
     }
 }

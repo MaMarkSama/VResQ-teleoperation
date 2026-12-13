@@ -100,6 +100,11 @@ namespace VResQ.Core
             generation++;
             request?.Abort();
             fetching = false;
+            if (ActiveTab == "Controls" && tab != "Controls" && controlsPanel != null)
+            {
+                foreach (var dd in controlsPanel.GetComponentsInChildren<TMP_Dropdown>(true))
+                    if (dd != null) dd.Hide();
+            }
             if (ActiveTab == "Live" && tab != "Live")
             {
                 GetComponent<VResQ.HMI.VResqSpecialCommandsPanel>()?.SetDrawerOpen(false);
@@ -142,8 +147,14 @@ namespace VResQ.Core
             summary.rectTransform.sizeDelta = new Vector2(tab == "Swarm" ? 800 : 1610, 92);
             summary.rectTransform.anchoredPosition = new Vector2(tab == "Swarm" ? -400 : 0, 350);
             foreach (var section in liveSections)
-                if (section != null && (tab != "Live" || liveVisibility.ContainsKey(section)))
+                if (section != null && section.name != "UnifiedOperationV3_Canvas" && (tab != "Live" || liveVisibility.ContainsKey(section)))
                     section.SetActive(tab == "Live" && liveVisibility[section]);
+            if (shell != null && shell.layoutManager?.unifiedCanvasRoot != null && !command)
+            {
+                shell.layoutManager.unifiedCanvasRoot.gameObject.SetActive(true);
+                if (shell.layoutManager.unifiedCanvasRoot.parent == transform)
+                    shell.layoutManager.unifiedCanvasRoot.SetAsLastSibling();
+            }
             var hud = GetComponent<RescueRobotVRHUD>();
             if (hud != null && hud.settingsModalRoot != null) hud.settingsModalRoot.SetActive(false);
             if (!wasLive && tab == "Live")

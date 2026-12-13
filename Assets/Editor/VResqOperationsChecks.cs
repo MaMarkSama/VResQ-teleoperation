@@ -119,6 +119,12 @@ public static class VResqOperationsChecks
         foreach (string page in new[] { "Live", "Telemetry", "Protocol", "Swarm", "System", "Controls" })
         {
             view.Show(page);
+            if (page == "Controls")
+            {
+                Check(controls.backToLive != null, "Controls page exposes direct Return to Live button");
+                if (shell != null)
+                    Check(shell.layoutManager.unifiedCanvasRoot.gameObject.activeInHierarchy, "Controls page keeps V3 navigation visible");
+            }
             if (page != "Live" && page != "Controls")
             {
                 view.ApplyPayload("{\"fixture_only\":true,\"unknown_nested_field\":{\"retained\":123},\"protocol\":{\"name\":\"TEST FIXTURE\"},\"traffic\":{\"tx_frames\":42,\"rx_frames\":40},\"integrity\":{\"crc_checked\":40,\"crc_errors\":0},\"latency\":{\"telemetry_age_ms\":12}}");
@@ -142,6 +148,8 @@ public static class VResqOperationsChecks
                 Check(mesh != null && mesh.vertexCount > 0, "Swarm server-pose fixture renders visible geometry");
             }
         }
+        controls.backToLive.onClick.Invoke();
+        Check(view.ActiveTab == "Live", "Controls Return to Live button switches back to Live even while disarmed");
         view.Show("Live");
         Check(hidden == null || !hidden.activeSelf, "Page navigation preserves hidden Live sections");
         view.Show("Telemetry");

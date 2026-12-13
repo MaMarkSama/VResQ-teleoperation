@@ -306,8 +306,18 @@ namespace VResQ.SwarmCommandCenter
             if (topShellStatusText != null)
             {
                 topShellStatusText.text = string.Format(
-                    "V-RESQ V3.1 | {0} | {1} | {2} | AUTO:OFF",
+                    "V-RESQ MK-VI | {0} | {1} | {2} | AUTO:OFF",
                     layoutTag, fleetTag, connTag);
+            }
+            var tabStrip = layoutManager?.unifiedCanvasRoot?.Find("UnifiedTabBar");
+            if (tabStrip != null)
+            {
+                foreach (UnifiedOperationTab t in Enum.GetValues(typeof(UnifiedOperationTab)))
+                {
+                    var img = tabStrip.Find("Tab_" + t)?.GetComponent<UnityEngine.UI.Image>();
+                    if (img != null)
+                        img.color = (t == activeTab) ? VResQ.HMI.VResqCyberStyle.BtnCyan : VResQ.HMI.VResqCyberStyle.BtnBase;
+                }
             }
             if (provenanceBadgeText != null)
                 provenanceBadgeText.text = "PROV: " + provTag;

@@ -46,8 +46,13 @@ public class RescueRobotVRHUD : MonoBehaviour
     public GameObject obstacleAlertPanel;
     public TextMeshProUGUI obstacleDistanceText;
 
-    [Header("--- Left Wing: Local Map, Swarm Fleet & OLED Mirror ---")]
+    [Header("--- Left Wing: Local Map, Swarm Fleet, OLED & Switchable Command Deck ---")]
     public RectTransform leftPanelRect;
+    public GameObject leftWingPage0;
+    public GameObject leftWingPage1;
+    public Image leftTabBtn0Img;
+    public Image leftTabBtn1Img;
+    public TextMeshProUGUI leftCmdStatusText;
     public VResqRadarMap radarMap;
     public Button[] nodeCardButtons = new Button[3];
     public Image[] nodeCardBgs = new Image[3];
@@ -56,8 +61,15 @@ public class RescueRobotVRHUD : MonoBehaviour
     public TextMeshProUGUI oledPreviewText;
     public TextMeshProUGUI swarmStatusText;
 
-    [Header("--- Right Wing: IMU Twin, Smart Assist & Mission Assessment ---")]
+    [Header("--- Right Wing: IMU Twin, Smart Assist, Assessment & Sensor Forecast ---")]
     public RectTransform rightPanelRect;
+    public GameObject rightWingPage0;
+    public GameObject rightWingPage1;
+    public Image rightTabBtn0Img;
+    public Image rightTabBtn1Img;
+    public TextMeshProUGUI forecastEnvText;
+    public TextMeshProUGUI forecastTerrainText;
+    public TextMeshProUGUI forecastLinkText;
     public RectTransform imuHorizonBall;
     public TextMeshProUGUI pitchText;
     public TextMeshProUGUI rollText;
@@ -139,6 +151,30 @@ public class RescueRobotVRHUD : MonoBehaviour
     }
 
     private static TMP_FontAsset thaiFallback;
+
+    private void FitCameraViewport()
+    {
+        var video = centerVideoScreen.rectTransform;
+        var texture = centerVideoScreen.texture;
+        if (!(video.parent is RectTransform frame) || texture == null || texture.height <= 0) return;
+        if (frame.rect.width <= 0 || frame.rect.height <= 0 || texture.width <= 0) return;
+        float ratio = ((float)texture.width / texture.height) / (frame.rect.width / frame.rect.height);
+        var half = new Vector2(Mathf.Min(1f, ratio), Mathf.Min(1f, 1f / ratio)) * .5f;
+        SetImageBounds(video, half);
+        if (aiBboxContainer != null && aiBboxContainer.parent == frame) SetImageBounds(aiBboxContainer, half);
+        centerVideoScreen.raycastTarget = false;
+    }
+
+    private static void SetImageBounds(RectTransform target, Vector2 half)
+    {
+        var min = Vector2.one * .5f - half;
+        var max = Vector2.one * .5f + half;
+        if (target.anchorMin == min && target.anchorMax == max &&
+            target.offsetMin == Vector2.zero && target.offsetMax == Vector2.zero) return;
+        target.anchorMin = min;
+        target.anchorMax = max;
+        target.offsetMin = target.offsetMax = Vector2.zero;
+    }
     private void FitCompactLabels()
     {
         // Older scenes placed the navigation at y=600 on a canvas ending at y=540.
@@ -157,15 +193,19 @@ public class RescueRobotVRHUD : MonoBehaviour
             !TMP_Settings.fallbackFontAssets.Contains(thaiFallback))
             TMP_Settings.fallbackFontAssets.Add(thaiFallback);
         foreach (var label in new[] { quickHelpHintText, hudDensityBadgeText, viewModeBadgeText,
-            opsStripText, sensorStripText, controllerStatusText, compassHeadingText, fsmActionText })
+            opsStripText, sensorStripText, controllerStatusText, compassHeadingText, fsmActionText,
+            envMetricsText, smartAssistText, hardwareHealthText, oledPreviewText, swarmStatusText,
+            forecastEnvText, forecastTerrainText, forecastLinkText, leftCmdStatusText })
         {
             if (label == null) continue;
             float size = label.fontSize;
             label.fontSizeMax = size;
-            label.fontSizeMin = size * .76f;
+            label.fontSizeMin = Mathf.Max(9.5f, size * 0.72f);
             label.enableAutoSizing = true;
             label.overflowMode = TextOverflowModes.Ellipsis;
         }
+        SelectLeftWingTab(_leftWingTab);
+        SelectRightWingTab(_rightWingTab);
     }
 
     private void Start()
@@ -255,7 +295,32 @@ public class RescueRobotVRHUD : MonoBehaviour
             if (!n.StartsWith("BTN_") && !n.StartsWith("CFG_")) continue;
             b.onClick.RemoveAllListeners();
 
-            if (n.Contains("BTN_NODE_0")) b.onClick.AddListener(() => SelectFleetNode(0));
+            if (n.Contains("BTN_LEFT_TAB_0")) b.onClick.AddListener(() => SelectLeftWingTab(0));
+            else if (n.Contains("BTN_LEFT_TAB_1")) b.onClick.AddListener(() => SelectLeftWingTab(1));
+            else if (n.Contains("BTN_RIGHT_TAB_0")) b.onClick.AddListener(() => SelectRightWingTab(0));
+            else if (n.Contains("BTN_RIGHT_TAB_1")) b.onClick.AddListener(() => SelectRightWingTab(1));
+            else if (n.Contains("BTN_CMD_RESET_ESTOP")) b.onClick.AddListener(() => VResqClient.Instance?.ResetEstop());
+            else if (n.Contains("BTN_CMD_HEAD_TURN")) b.onClick.AddListener(() => _teleop?.ToggleHeadTurnSteering());
+            else if (n.Contains("BTN_CMD_CENTER_PT")) b.onClick.AddListener(() => _teleop?.ActionCenter());
+            else if (n.Contains("BTN_CMD_HORN")) b.onClick.AddListener(() => VResqClient.Instance?.SendBuzzerPulse(0.45f));
+            else if (n.Contains("BTN_CMD_SPD_45")) b.onClick.AddListener(() => SetExactSpeedScale(0.45f));
+            else if (n.Contains("BTN_CMD_SPD_75")) b.onClick.AddListener(() => SetExactSpeedScale(0.75f));
+            else if (n.Contains("BTN_CMD_SPD_100")) b.onClick.AddListener(() => SetExactSpeedScale(1.00f));
+            else if (n.Contains("BTN_CMD_APPROACH")) b.onClick.AddListener(() => _teleop?.ActionApproach());
+            else if (n.Contains("BTN_CMD_BACKOUT")) b.onClick.AddListener(() => _teleop?.ActionBackOut());
+            else if (n.Contains("BTN_CMD_PATROL")) b.onClick.AddListener(() => VResqClient.Instance?.SendActionCommand("patrol"));
+            else if (n.Contains("BTN_CMD_RTH")) b.onClick.AddListener(() => VResqClient.Instance?.SendActionCommand("return_home"));
+            else if (n.Contains("BTN_CMD_RADAR")) b.onClick.AddListener(() => VResqClient.Instance?.SendActionCommand("radar_sweep"));
+            else if (n.Contains("BTN_CMD_CANCEL")) b.onClick.AddListener(() => VResqClient.Instance?.StopOperatorMotion());
+            else if (n.Contains("BTN_CMD_IR_CYCLE")) b.onClick.AddListener(() => VResqClient.Instance?.CycleIrSystemMode());
+            else if (n.Contains("BTN_CMD_VIVID")) b.onClick.AddListener(() => VResqClient.Instance?.ToggleNaturalVividColor());
+            else if (n.Contains("BTN_CMD_AISNAP")) b.onClick.AddListener(() => VResqClient.Instance?.SendAiSnapshotCommand());
+            else if (n.Contains("BTN_CMD_OLED")) b.onClick.AddListener(CycleOledPage);
+            else if (n.Contains("BTN_CMD_CAL_GAS")) b.onClick.AddListener(() => VResqClient.Instance?.SendSensorCalibrationCommand(recalibrateGas: "both"));
+            else if (n.Contains("BTN_CMD_CAL_IMU")) b.onClick.AddListener(() => VResqClient.Instance?.SendSensorCalibrationCommand(zeroImuLevel: true, triggerEsp32Imu: true));
+            else if (n.Contains("BTN_CMD_MTEST_L")) b.onClick.AddListener(() => VResqClient.Instance?.SendMotorTestCommand("left", 150, 0.30f));
+            else if (n.Contains("BTN_CMD_MTEST_R")) b.onClick.AddListener(() => VResqClient.Instance?.SendMotorTestCommand("right", 150, 0.30f));
+            else if (n.Contains("BTN_NODE_0")) b.onClick.AddListener(() => SelectFleetNode(0));
             else if (n.Contains("BTN_NODE_1")) b.onClick.AddListener(() => SelectFleetNode(1));
             else if (n.Contains("BTN_NODE_2")) b.onClick.AddListener(() => SelectFleetNode(2));
             else if (n.Contains("BTN_OLED_NEXT")) b.onClick.AddListener(CycleOledPage);
@@ -291,6 +356,34 @@ public class RescueRobotVRHUD : MonoBehaviour
             else if (n.Contains("CFG_SAVE")) b.onClick.AddListener(() => { _config?.SaveProfile(); RefreshConfigModalText(); });
             else if (n.Contains("CFG_RESET")) b.onClick.AddListener(() => { _config?.ResetToDefaults(); RefreshConfigModalText(); });
         }
+    }
+
+    private int _leftWingTab = 0;
+    private int _rightWingTab = 0;
+
+    public void SelectLeftWingTab(int tabIndex)
+    {
+        _leftWingTab = Mathf.Clamp(tabIndex, 0, 1);
+        if (leftWingPage0 != null) leftWingPage0.SetActive(_leftWingTab == 0);
+        if (leftWingPage1 != null) leftWingPage1.SetActive(_leftWingTab == 1);
+        if (leftTabBtn0Img != null) leftTabBtn0Img.color = _leftWingTab == 0 ? VResQ.HMI.VResqCyberStyle.BtnCyan : VResQ.HMI.VResqCyberStyle.BtnBase;
+        if (leftTabBtn1Img != null) leftTabBtn1Img.color = _leftWingTab == 1 ? VResQ.HMI.VResqCyberStyle.BtnCyan : VResQ.HMI.VResqCyberStyle.BtnBase;
+    }
+
+    public void SelectRightWingTab(int tabIndex)
+    {
+        _rightWingTab = Mathf.Clamp(tabIndex, 0, 1);
+        if (rightWingPage0 != null) rightWingPage0.SetActive(_rightWingTab == 0);
+        if (rightWingPage1 != null) rightWingPage1.SetActive(_rightWingTab == 1);
+        if (rightTabBtn0Img != null) rightTabBtn0Img.color = _rightWingTab == 0 ? VResQ.HMI.VResqCyberStyle.BtnCyan : VResQ.HMI.VResqCyberStyle.BtnBase;
+        if (rightTabBtn1Img != null) rightTabBtn1Img.color = _rightWingTab == 1 ? VResQ.HMI.VResqCyberStyle.BtnCyan : VResQ.HMI.VResqCyberStyle.BtnBase;
+    }
+
+    private void SetExactSpeedScale(float target)
+    {
+        if (_teleop == null) return;
+        float delta = Mathf.Clamp(target, 0.2f, 1.0f) - _teleop.speedScale;
+        _teleop.AdjustSpeedScale(delta);
     }
 
     public void CycleOledPage()
@@ -464,8 +557,8 @@ public class RescueRobotVRHUD : MonoBehaviour
             if (nodeCardBgs != null && i < nodeCardBgs.Length && nodeCardBgs[i] != null)
             {
                 nodeCardBgs[i].color = isSelected
-                    ? new Color(0.0f, 0.36f, 0.48f, 0.95f)
-                    : new Color(0.04f, 0.10f, 0.18f, 0.85f);
+                    ? VResQ.HMI.VResqCyberStyle.BtnCyan
+                    : VResQ.HMI.VResqCyberStyle.BgCard;
             }
 
             if (nodeCardDots != null && i < nodeCardDots.Length && nodeCardDots[i] != null)
@@ -482,7 +575,7 @@ public class RescueRobotVRHUD : MonoBehaviour
                 string statusStr = n.isOnline
                     ? $"<color=#00FF77>ONLINE {n.lastRttMs:F0}ms</color> (AI {n.detectorFps:F1}fps)"
                     : "<color=#FF5566>OFFLINE</color>";
-                string activeTag = isSelected ? " <color=#00F0FF>◀ ACTIVE</color>" : "";
+                string activeTag = isSelected ? " <color=#2CE8FF>[ACTIVE]</color>" : "";
                 nodeCardTexts[i].text = $"<b>[{i + 1}] {rName} ({role})</b>{activeTag}\n<size=12>{n.ipAddress}:{n.port} • {statusStr}</size>";
             }
         }
@@ -529,15 +622,14 @@ public class RescueRobotVRHUD : MonoBehaviour
                 centerVideoScreen.texture = _cameraReceiver.VideoTexture;
                 centerVideoScreen.color = Color.white;
             }
+            FitCameraViewport();
         }
 
         if (_teleop != null)
         {
             if (controllerStatusText != null)
             {
-                Vector2 st = _teleop.LiveDriveStick;
-                string joyIcon = _teleop.HasPhysicalJoystick ? "JOYSTICK:" : "INPUT:";
-                controllerStatusText.text = $"{joyIcon} <b>{_teleop.ActiveControllerName}</b>  |  L-STICK ({st.x:+0.00;-0.00}, {st.y:+0.00;-0.00})";
+                controllerStatusText.text = $"<b>{_teleop.DriveStatus}</b>  |  {_teleop.ActiveControllerName}";
                 controllerStatusText.color = _teleop.HasPhysicalJoystick ? new Color(0f, 1f, 0.55f, 1f) : new Color(0.6f, 0.92f, 1f, 1f);
             }
 
@@ -583,6 +675,8 @@ public class RescueRobotVRHUD : MonoBehaviour
     /// Renders 100% of the exact same state fields as renderState(s) in the Web Dashboard's app.js!
     /// </summary>
     private string _renderedFrameId;
+    private float _nextHudTextRefreshAt = 0f;
+    private bool _lastRenderedEstop = false;
 
     private void LateUpdate()
     {
@@ -600,19 +694,18 @@ public class RescueRobotVRHUD : MonoBehaviour
     private void OnRobotStateReceived(RobotStateSnapshot s)
     {
         if (s == null) return;
+        if (Application.isPlaying)
+        {
+            bool estopNow = s.estop || (s.safety != null && s.safety.estop_latched);
+            if (estopNow == _lastRenderedEstop && Time.unscaledTime < _nextHudTextRefreshAt)
+                return;
+            _lastRenderedEstop = estopNow;
+            _nextHudTextRefreshAt = Time.unscaledTime + 0.06f; // ~16 Hz crisp HUD text refresh without main-thread GC stalls
+        }
         RobotStateSnapshot observedState = s;
         TelemetryData t = s.telemetry ?? new TelemetryData();
-        var frame = _cameraReceiver != null && _cameraReceiver.HasReceivedLiveFrame
-            ? _cameraReceiver.DisplayedMetadata : null;
-        if (frame != null && frame.telemetry != null && VResqClient.Instance != null &&
-            _cameraReceiver.DisplayedSourceIp == VResqClient.Instance.robotIp &&
-            string.IsNullOrEmpty(VResqTelemetryQuality.Validate(frame.telemetry.telemetry)))
-        {
-            observedState = frame.telemetry;
-            t = observedState.telemetry;
-        }
         SensorStatusFlags sensors = t.sensors ?? new SensorStatusFlags();
-        bool freshTelemetry = s.last_telem_age_ms > 0.01f && s.last_telem_age_ms < 1200f;
+        bool freshTelemetry = s.HasFreshTelemetry;
 
         // 1. Robot Identity & Link Status (Matches Web TopBar & ops-strip)
         var id = (s.identity != null && !string.IsNullOrEmpty(s.identity.node_name)) ? s.identity : s.node_info;
@@ -623,7 +716,7 @@ public class RescueRobotVRHUD : MonoBehaviour
 
         if (robotIdText != null)
         {
-            string tierTag = (hudDensity == HudDensityMode.Streamlined) ? "<color=#00FF88>● EASY</color>" : "<color=#00F0FF>◆ EXPERT</color>";
+            string tierTag = (hudDensity == HudDensityMode.Streamlined) ? "<color=#00F5A0>[EASY]</color>" : "<color=#2CE8FF>[EXPERT]</color>";
             robotIdText.text = $"{tierTag} <b>{rName.ToUpper()}</b>  <color=#88AACC>[{role.ToUpper()}]</color>  •  {curIp}";
         }
 
@@ -633,11 +726,15 @@ public class RescueRobotVRHUD : MonoBehaviour
             float camFps = _cameraReceiver != null ? _cameraReceiver.StreamFps : 0f;
             int frames = _cameraReceiver != null ? _cameraReceiver.FramesReceived : 0;
             bool freshCamera = _cameraReceiver != null && _cameraReceiver.HasReceivedLiveFrame;
-            string camStr = freshCamera ? $"LIVE {camFps:F0} FPS" : (frames > 0 ? "STALE" : "CONNECTING...");
+            string camStr = freshCamera
+                ? $"LIVE {camFps:F0} FPS"
+                : (!s.camera_ready ? "OFFLINE (CHECK CSI)" : (frames > 0 ? "STALE" : "CONNECTING..."));
+            string camColor = freshCamera ? "#00F0FF" : (!s.camera_ready ? "#FF5566" : "#FFB703");
             string linkColor = rtt < 40f ? "#00FF88" : (rtt < 100f ? "#FFD166" : "#FF5566");
             string rttText = rtt >= 0f ? $"{rtt:F0}ms" : "--";
+            string transportTag = VResqClient.Instance.IsUdpHybridActive ? "HYBRID UDP" : "WS";
             string cameraSource = _cameraReceiver != null ? _cameraReceiver.ActiveCameraSourceIp : "--";
-            latencyText.text = $"<color={linkColor}>ONLINE {rttText}</color>  |  CAM: <color=#00F0FF>{camStr}</color>\nSOURCE {cameraSource}";
+            latencyText.text = $"<color={linkColor}>{transportTag} {rttText}</color>  |  CAM: <color={camColor}>{camStr}</color>\nSOURCE {cameraSource}";
             latencyText.color = new Color(0f, 1f, 0.5f, 1f);
         }
 
@@ -691,7 +788,7 @@ public class RescueRobotVRHUD : MonoBehaviour
 
         if (sensorStripText != null)
         {
-            string usCard = (freshTelemetry && sensors.ultrasonic) ? $"<color=#00FF88>{t.ultrasonic_cm:F0} cm</color>" : (t.ultrasonic_cm > 0 ? $"{t.ultrasonic_cm:F0} cm" : "standby");
+            string usCard = (freshTelemetry && sensors.ultrasonic && t.ultrasonic_cm > 0) ? $"<color=#00FF88>{t.ultrasonic_cm:F0} cm</color>" : (freshTelemetry ? "NO ECHO" : "NO LIVE DATA");
             string bmeMissingTag = espOnline ? "<color=#FFB703>NO I2C 0x76</color>" : "<color=#70889B>WAIT ESP32</color>";
             string oledMissingTag = espOnline ? "<color=#FFB703>NO I2C 0x3C</color>" : "<color=#70889B>WAIT ESP32</color>";
             string bmeCard = (freshTelemetry && sensors.bme280)
@@ -742,7 +839,7 @@ public class RescueRobotVRHUD : MonoBehaviour
         // 4. Center Compass & Drive / Propulsion Telemetry
         if (compassHeadingText != null)
         {
-            compassHeadingText.text = $"◄  HDG {normHdg:000.0}° {GetCompassDirection(normHdg)}  |  POSE ({s.pose_x:+0.0;-0.0}, {s.pose_y:+0.0;-0.0})  ►";
+            compassHeadingText.text = $"<<  HDG {normHdg:000.0} deg {GetCompassDirection(normHdg)}  |  POSE ({s.pose_x:+0.0;-0.0}, {s.pose_y:+0.0;-0.0})  >>";
         }
 
         float throttlePct = Mathf.Clamp01(s.speed_scale) * 100f;
@@ -915,6 +1012,141 @@ public class RescueRobotVRHUD : MonoBehaviour
                     $"• <b>จุดน้ำค้าง:</b> DP {dewPoint:F1}°C   |   <b>AI Field:</b> {rName} ({totalDet} DET, Servo {sDeg}°)";
             }
         }
+
+        // 9. Update Sensor Trend & Forecasting Panel (Right Wing Page 1) + Left Command Deck Status
+        UpdateSensorForecastAndDeck(observedState, t, sensors, espOnline, freshTelemetry, assessmentScore, tractionStr, terrainGrade, gasLine);
+    }
+
+    private struct SensorSample
+    {
+        public float timeSec;
+        public float tempC;
+        public float pressureHpa;
+        public float humidity;
+        public float ultrasonicCm;
+        public int mq2Raw;
+        public int mq135Raw;
+    }
+
+    private readonly Queue<SensorSample> _sensorHistory = new Queue<SensorSample>(32);
+    private float _lastSampleRecordedAt = -10f;
+
+    private static float ComputeSlopePerMin(Queue<SensorSample> samples, Func<SensorSample, float> selector)
+    {
+        if (samples.Count < 4) return 0f;
+        SensorSample first = default, last = default;
+        int idx = 0;
+        foreach (var item in samples)
+        {
+            if (idx == 0) first = item;
+            last = item;
+            idx++;
+        }
+        float dtMin = (last.timeSec - first.timeSec) / 60f;
+        if (dtMin <= 0.01f) return 0f;
+        return (selector(last) - selector(first)) / dtMin;
+    }
+
+    private void UpdateSensorForecastAndDeck(
+        RobotStateSnapshot s, TelemetryData t, SensorStatusFlags sensors, bool espOnline, bool freshTelemetry,
+        string assessmentScore, string tractionStr, string terrainGrade, string gasLine)
+    {
+        if (freshTelemetry && espOnline && Time.unscaledTime - _lastSampleRecordedAt >= 1.0f)
+        {
+            _lastSampleRecordedAt = Time.unscaledTime;
+            _sensorHistory.Enqueue(new SensorSample
+            {
+                timeSec = Time.unscaledTime,
+                tempC = t.temp_c,
+                pressureHpa = t.pressure_hpa,
+                humidity = t.humidity,
+                ultrasonicCm = t.ultrasonic_cm,
+                mq2Raw = t.gas_raw != null ? t.gas_raw.mq2_raw : 0,
+                mq135Raw = t.gas_raw != null ? t.gas_raw.mq135_raw : 0
+            });
+            while (_sensorHistory.Count > 30) _sensorHistory.Dequeue();
+        }
+
+        if (leftCmdStatusText != null && VResqClient.Instance != null)
+        {
+            string driveState = _teleop != null ? _teleop.DriveStatus : "STANDBY";
+            var hudF = GetComponent<TacticalHUDFollow>();
+            string headTag = (_teleop != null && _teleop.headTurnSteeringEnabled)
+                ? $"ON (Δ {(hudF != null ? hudF.HeadToHudAngleDeg : 0f):+0;-0;0}°)"
+                : "OFF";
+            leftCmdStatusText.text =
+                $"<b>LINK:</b> <color=#00FF88>{VResqClient.Instance.ActiveTransportLabel}</color>\n" +
+                $"<b>DRIVE:</b> <color=#2CE8FF>{driveState}</color>\n" +
+                $"<b>HEAD-TURN:</b> {headTag}  |  <b>CMD:</b> {VResqClient.Instance.LastCommandStatus}";
+        }
+
+        if (forecastEnvText != null)
+        {
+            bool hasBme = freshTelemetry && sensors.bme280;
+            if (hasBme)
+            {
+                float dTemp = ComputeSlopePerMin(_sensorHistory, x => x.tempC);
+                float dPres = ComputeSlopePerMin(_sensorHistory, x => x.pressureHpa);
+                float projTemp5m = t.temp_c + dTemp * 5f;
+                float dp = (s.analytics != null && Mathf.Abs(s.analytics.dew_point_c) > 0.01f)
+                    ? s.analytics.dew_point_c
+                    : (t.temp_c - ((100f - Mathf.Max(1f, t.humidity)) / 5f));
+                string thermalAlert = projTemp5m >= 48f ? "<color=#FF4D6A>HEAT RISE RISK</color>" : (dTemp > 0.8f ? "<color=#FFB703>WARMING</color>" : "<color=#00FF88>STABLE</color>");
+                string baroTrend = dPres < -0.5f ? "<color=#FFB703>FALLING (LOW-P)</color>" : (dPres > 0.5f ? "<color=#2CE8FF>RISING</color>" : "<color=#00FF88>STEADY</color>");
+                forecastEnvText.text =
+                    $"<b>THERMAL (+5m):</b> {t.temp_c:F1}°C → <color=#2CE8FF>{projTemp5m:F1}°C</color> ({dTemp:+0.0;-0.0}°C/m) {thermalAlert}\n" +
+                    $"<b>BARO TREND:</b> {t.pressure_hpa:F1} hPa ({dPres:+0.0;-0.0}/m) {baroTrend}\n" +
+                    $"<b>HUMIDITY / DEW:</b> {t.humidity:F0}%  |  DewPt {dp:F1}°C  |  HeatIdx {t.heat_index_c:F1}°C\n" +
+                    $"<b>GAS TREND (Uncertified):</b> {gasLine}";
+            }
+            else
+            {
+                forecastEnvText.text =
+                    $"<b>THERMAL / BARO (+5m):</b> <color=#8AA4C2>OFFLINE (BME280 unavailable)</color>\n" +
+                    $"<b>HUMIDITY / DEW:</b> <color=#8AA4C2>Waiting for live ESP32 BME280</color>\n" +
+                    $"<b>GAS TREND (Uncertified):</b> {gasLine}";
+            }
+        }
+
+        if (forecastTerrainText != null)
+        {
+            float dDistPerSec = ComputeSlopePerMin(_sensorHistory, x => x.ultrasonicCm) / 60f;
+            string ttcStr = "--";
+            if (freshTelemetry && sensors.ultrasonic && t.ultrasonic_cm > 2f)
+            {
+                if (dDistPerSec < -3f)
+                {
+                    float ttc = t.ultrasonic_cm / Mathf.Abs(dDistPerSec);
+                    ttcStr = ttc < 3f ? $"<color=#FF4D6A>{ttc:F1}s CLOSING!</color>" : $"<color=#FFB703>{ttc:F1}s</color>";
+                }
+                else ttcStr = "<color=#00FF88>CLEAR / STABLE</color>";
+            }
+            string fireLbl = (s.analytics != null && s.analytics.fire != null && !string.IsNullOrEmpty(s.analytics.fire.level))
+                ? s.analytics.fire.level : (!string.IsNullOrEmpty(s.analytics?.fire_risk) ? s.analytics.fire_risk : "NOMINAL");
+            string floodLbl = (s.analytics != null && s.analytics.flood != null && !string.IsNullOrEmpty(s.analytics.flood.level))
+                ? s.analytics.flood.level : "LOW";
+            forecastTerrainText.text =
+                $"<b>SURVIVABILITY:</b> <color=#00FF88>{assessmentScore}%</color>  |  <b>FIRE:</b> {fireLbl}  |  <b>FLOOD:</b> {floodLbl}\n" +
+                $"<b>OBSTACLE TTC:</b> {ttcStr}  |  <b>DIST:</b> {(t.ultrasonic_cm > 0.5f ? t.ultrasonic_cm.ToString("F0") + " cm" : "--")}\n" +
+                $"<b>TRACTION:</b> {tractionStr}  |  <b>SLOPE:</b> {terrainGrade}";
+        }
+
+        if (forecastLinkText != null && VResqClient.Instance != null)
+        {
+            var c = VResqClient.Instance;
+            float camFps = _cameraReceiver != null ? _cameraReceiver.StreamFps : 0f;
+            var hudF = GetComponent<TacticalHUDFollow>();
+            string headInfo = (_teleop != null && _teleop.headTurnSteeringEnabled)
+                ? $"HEAD-TURN ON (Δ {(hudF != null ? hudF.HeadToHudAngleDeg : 0f):+0;-0;0}°)"
+                : "HEAD-TURN OFF";
+            string udpLine = c.IsUdpHybridActive
+                ? $"<color=#00FF88>HYBRID UDP+WS ACTIVE ({c.UdpLatencyMs:F0} ms | {c.UdpPacketsReceived} pkts)</color>"
+                : $"<color=#FFB703>WS TCP FALLBACK ({Mathf.Max(0f, c.LatencyMs):F0} ms)</color>";
+            forecastLinkText.text =
+                $"<b>TRANSPORT:</b> {udpLine}\n" +
+                $"<b>VIDEO STREAM:</b> 480x320 CAS-GPU @ {camFps:F1} FPS  |  <b>STEER:</b> {headInfo}\n" +
+                $"<b>ESP32 UART:</b> RX {t.rx_ok} | CMD_RX {t.esp32_cmd_rx_ok} | CRC_ERR {t.crc_errors}";
+        }
     }
 
     /// <summary>
@@ -925,7 +1157,8 @@ public class RescueRobotVRHUD : MonoBehaviour
     public static string FormatGasSummary(RobotStateSnapshot s, bool compact, out bool highAnomaly)
     {
         highAnomaly = false;
-        if (s == null) return "<color=#70889B>MQ2/MQ135 NOT INSTALLED</color>";
+        if (s == null || (!string.IsNullOrEmpty(s.telemetry_status) && !s.HasFreshTelemetry))
+            return "<color=#70889B>MQ-2 / MQ-135: NO LIVE DATA</color>";
 
         var gasAnalytics = s.analytics != null ? s.analytics.gas_sensors : null;
         var gasRaw = s.telemetry != null ? s.telemetry.gas_raw : null;
@@ -955,30 +1188,38 @@ public class RescueRobotVRHUD : MonoBehaviour
         string status = (eval != null && !string.IsNullOrEmpty(eval.status)) ? eval.status : "RAW_ONLY";
         int raw = eval != null && eval.raw_adc > 0 ? eval.raw_adc : fallbackRaw;
         float ratio = eval != null ? eval.ratio_to_baseline : 0f;
+        float volts = (Mathf.Clamp(raw, 0, 4095) / 4095f) * 3.3f;
+
+        if (raw >= 4090 && status != "HIGH_ANOMALY" && status != "ELEVATED_ANOMALY")
+        {
+            return compact
+                ? $"<color=#FFB703><b>{label}: SAT {raw} ({volts:F2}V)</b></color>"
+                : $"<color=#FFB703><b>{label}: SATURATED (ADC {raw}, {volts:F2}V — CHECK AO/GND)</b></color>";
+        }
 
         if (status == "WARMING_UP" || status == "CALIBRATING")
-            return $"<color=#FFD166>{label}: {status} (ADC {raw})</color>";
+            return $"<color=#FFD166>{label}: {status} (ADC {raw}, {volts:F2}V)</color>";
 
         if (status == "HIGH_ANOMALY")
         {
             isHigh = true;
             return compact
-                ? $"<color=#FF3344><b>{label}: HIGH ({ratio:F2}x)</b></color>"
-                : $"<color=#FF3344><b>{label}: HIGH ANOMALY ({ratio:F2}x, ADC {raw})</b></color>";
+                ? $"<color=#FF3344><b>{label}: HIGH ({ratio:F2}x, ADC {raw})</b></color>"
+                : $"<color=#FF3344><b>{label}: HIGH ANOMALY ({ratio:F2}x, ADC {raw}, {volts:F2}V)</b></color>";
         }
         if (status == "ELEVATED_ANOMALY")
         {
             return compact
-                ? $"<color=#FFB703>{label}: ELEVATED ({ratio:F2}x)</color>"
-                : $"<color=#FFB703>{label}: ELEVATED ({ratio:F2}x, ADC {raw})</color>";
+                ? $"<color=#FFB703>{label}: ELEVATED ({ratio:F2}x, ADC {raw})</color>"
+                : $"<color=#FFB703>{label}: ELEVATED ({ratio:F2}x, ADC {raw}, {volts:F2}V)</color>";
         }
         if (status == "NOMINAL")
         {
             return compact
-                ? $"<color=#00FF88>{label}: NOMINAL ({ratio:F2}x)</color>"
-                : $"<color=#00FF88>{label}: NOMINAL ({ratio:F2}x, ADC {raw})</color>";
+                ? $"<color=#00FF88>{label}: NOMINAL ({ratio:F2}x, ADC {raw})</color>"
+                : $"<color=#00FF88>{label}: NOMINAL ({ratio:F2}x, ADC {raw}, {volts:F2}V)</color>";
         }
-        return $"<color=#00F0FF>{label}: ADC {raw}</color>";
+        return $"<color=#00F0FF>{label}: ADC {raw} ({volts:F2}V)</color>";
     }
 
     private void RenderOledPreview(int page, RobotStateSnapshot s)
@@ -986,7 +1227,7 @@ public class RescueRobotVRHUD : MonoBehaviour
         if (oledPreviewText == null || s == null) return;
         TelemetryData t = s.telemetry ?? new TelemetryData();
         SensorStatusFlags sensors = t.sensors ?? new SensorStatusFlags();
-        bool fresh = s.last_telem_age_ms > 0.01f && s.last_telem_age_ms < 1200f;
+        bool fresh = s.HasFreshTelemetry;
         string fsm = (t.fsm_state >= 0 && t.fsm_state < FSM_NAMES.Length) ? FSM_NAMES[t.fsm_state] : "--";
 
         string line0, line1, line2;
@@ -994,8 +1235,13 @@ public class RescueRobotVRHUD : MonoBehaviour
         {
             case 1:
                 line0 = "OLED [PAGE 1: SENSORS]";
-                line1 = $"US {(sensors.ultrasonic ? "OK" : "--")} {t.ultrasonic_cm:F0}cm";
-                line2 = $"BME {(sensors.bme280 ? "OK" : "--")}  MPU {(sensors.mpu6050 ? "OK" : "--")}";
+                bool hasGas = t.gas_raw != null && (t.gas_raw.mq2_present || t.gas_raw.mq135_present);
+                line1 = hasGas
+                    ? $"US {t.ultrasonic_cm:F0}cm  G2:{t.gas_raw.mq2_raw}"
+                    : $"US {(sensors.ultrasonic ? "OK" : "--")} {t.ultrasonic_cm:F0}cm";
+                line2 = hasGas
+                    ? $"G135:{t.gas_raw.mq135_raw}  B:{(sensors.bme280 ? "1" : "0")} M:{(sensors.mpu6050 ? "1" : "0")}"
+                    : $"BME {(sensors.bme280 ? "OK" : "--")}  MPU {(sensors.mpu6050 ? "OK" : "--")}";
                 break;
             case 2:
                 line0 = "OLED [PAGE 2: MOTION]";

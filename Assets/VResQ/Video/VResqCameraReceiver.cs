@@ -84,18 +84,30 @@ namespace VResQ.Video
 
         public void CycleCameraSource()
         {
+            _automaticCameraSelection = false;
+            var candidates = new List<(string ip, int port)>();
+            foreach (var reg in VResqNodeRegistry.Shared.Nodes.Values)
+            {
+                if (reg != null && !string.IsNullOrWhiteSpace(reg.host) &&
+                    !candidates.Exists(c => c.ip == reg.host && c.port == reg.port))
+                    candidates.Add((reg.host, reg.port > 0 ? reg.port : 8000));
+            }
             var config = VResqFrameworkConfig.Instance;
             var nodes = config != null ? config.Profile.fleetNodes : null;
-            if (nodes == null || nodes.Length == 0) return;
-            string selected = _automaticCameraSelection ? DisplayedSourceIp : _preferredIp;
-            int index = Array.FindIndex(nodes, node => node != null && node.ipAddress == selected);
-            for (int step = 1; step <= nodes.Length; step++)
+            if (nodes != null)
             {
-                var next = nodes[(index + step + nodes.Length) % nodes.Length];
-                if (next == null || string.IsNullOrWhiteSpace(next.ipAddress)) continue;
-                SelectCameraSource(next.ipAddress, next.port);
-                return;
+                foreach (var node in nodes)
+                {
+                    if (node != null && !string.IsNullOrWhiteSpace(node.ipAddress) &&
+                        !candidates.Exists(c => c.ip == node.ipAddress && c.port == node.port))
+                        candidates.Add((node.ipAddress, node.port > 0 ? node.port : 8000));
+                }
             }
+            if (candidates.Count == 0) return;
+            string selected = !string.IsNullOrWhiteSpace(DisplayedSourceIp) ? DisplayedSourceIp : _preferredIp;
+            int index = candidates.FindIndex(c => c.ip == selected);
+            var next = candidates[(index + 1 + candidates.Count) % candidates.Count];
+            SelectCameraSource(next.ip, next.port);
         }
 
         public void EnableAutomaticCameraSelection()
@@ -353,7 +365,7 @@ namespace VResQ.Video
             while (!token.IsCancellationRequested)
             {
                 await StreamSingleNodeTcpAsync(ip, port, token);
-                try { await Task.Delay(500, token); }
+                try { await Task.Delay(180, token); }
                 catch (OperationCanceledException) { break; }
             }
         }
@@ -367,6 +379,7 @@ namespace VResQ.Video
                 try
                 {
                     tcp.NoDelay = true;
+                    tcp.ReceiveBufferSize = 32768;
                     using (var connectCts = CancellationTokenSource.CreateLinkedTokenSource(token))
                     {
                         connectCts.CancelAfter(1500);

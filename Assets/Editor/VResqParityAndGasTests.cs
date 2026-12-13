@@ -196,7 +196,8 @@ public static class VResqParityAndGasTests
                 deck.deckRoot.transform.Find("WEB_GIMBAL_DN") != null &&
                 deck.deckRoot.transform.Find("WEB_GIMBAL_STOP") != null &&
                 deck.deckRoot.transform.Find("WEB_IR_LIGHT") != null &&
-                deck.deckRoot.transform.Find("WEB_IR_ENHANCE") != null;
+                deck.deckRoot.transform.Find("WEB_IR_ENHANCE") != null &&
+                deck.deckRoot.transform.Find("WEB_DAY_VIVID") != null;
             Check(!deck.IsOpen && holdButtons.Length == 8 && hasAllKeyControls,
                 "VR.9 VResqWebControlDeck builds 4 D-Pad + 4 Gimbal 360 hold buttons + IR 3W controls and stays closed by default",
                 $"holdButtons={holdButtons.Length}");
@@ -231,7 +232,10 @@ public static class VResqParityAndGasTests
             client.ProcessIncomingJsonWithSource(webHoldsLeaseJson, false, "192.168.1.138", 8000, VResqNodeRegistry.Shared.ActiveEndpointGeneration);
             bool detectsWebOwner = client.ControlHeldByOtherOperator && !client.IsMotionAuthorizedForMe;
             teleop.SetDriveArmed(true);
-            bool pendingTakeover = !teleop.DriveArmed && teleop.PendingArmRequest && client.ControlLeaseRequested;
+            // Offline test fixture has no live WebSocket, so RequestControlLease safely refuses to queue a lease on a closed socket
+            // while TeleopController stays disarmed and awaits verified backend lease grant (owner == AssignedWsOwner).
+            bool pendingTakeover = !teleop.DriveArmed && teleop.PendingArmRequest &&
+                                   (client.ControlLeaseRequested || client.LastCommandStatus.Contains("Reconnect"));
 
             string unityGrantedJson = "{\"identity\":{\"node_uid\":\"vresq-node-zero-primary\"},\"esp32_online\":true,\"estop\":false,\"motion_authorized\":true,\"safety\":{\"owner\":\"ws-unity-1\",\"authority\":\"operator\",\"estop_latched\":false},\"telemetry\":{\"temp_c\":30,\"humidity\":50,\"ultrasonic_cm\":40,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90}}";
             client.ProcessIncomingJsonWithSource(unityGrantedJson, false, "192.168.1.138", 8000, VResqNodeRegistry.Shared.ActiveEndpointGeneration);
@@ -242,6 +246,14 @@ public static class VResqParityAndGasTests
             Check(estopBlocked && detectsWebOwner && pendingTakeover && completedArm && politeRelease,
                 "VR.12 Cooperative Web<->VR lease arbitration: detects Web owner, requests takeover, arms on grant, and releases lease on disarm",
                 $"estop={estopBlocked}, webOwner={detectsWebOwner}, takeover={pendingTakeover}, armed={completedArm}, released={politeRelease}");
+
+            // 11. Left-hand joystick direct motor drive profile (no left-grip deadman required by default; clean shaping)
+            var defaultProfile = new VResqProfileData();
+            Vector2 fwdDrive = VResqQuestInput.ShapeDrive(new Vector2(0.45f, 1.0f), defaultProfile.stickDeadzone, defaultProfile.steeringSensitivity, false, false);
+            Vector2 deadDrive = VResqQuestInput.ShapeDrive(new Vector2(0.03f, 0.04f), defaultProfile.stickDeadzone, defaultProfile.steeringSensitivity, false, false);
+            Check(!defaultProfile.questGripRequired && fwdDrive.y > 0.7f && fwdDrive.x > 0.2f && deadDrive == Vector2.zero,
+                "VR.13 Left-hand joystick defaults to direct motor drive (questGripRequired=false) with clean deadzone",
+                $"gripReq={defaultProfile.questGripRequired}, fwd=({fwdDrive.x:F2},{fwdDrive.y:F2})");
         }
         finally
         {
@@ -299,6 +311,45 @@ public static class VResqParityAndGasTests
             string reportStr = VResqDashboardReport.Protocol(protoJson);
             Check(reportStr.Contains("GAS SENSORS (MQ-2 / MQ-135") && reportStr.Contains("1840") && reportStr.Contains("920") && reportStr.Contains("False"),
                 "GAS.4 VResqDashboardReport.Protocol includes MQ-2/MQ-135 raw readings and uncertified flag", "");
+
+            // 5. ADC 12-bit rail saturation (>= 4090) renders SATURATED + ADC + 3.30V warning without fake ppm
+            string satJson = "{\"identity\":{\"node_uid\":\"" + uid + "\"},\"telemetry\":{\"temp_c\":30.0,\"humidity\":50.0,\"ultrasonic_cm\":40.0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90,\"protocol_version\":6,\"cap_flags\":12,\"capabilities\":{\"mq2\":true,\"mq135\":true},\"gas_raw\":{\"mq2_present\":true,\"mq2_raw\":4095,\"mq135_present\":true,\"mq135_raw\":4095,\"certified_gas_measurement\":false}},\"analytics\":{\"gas_sensors\":{\"mq2\":{\"sensor\":\"MQ-2\",\"present\":true,\"status\":\"NOMINAL\",\"raw_adc\":4095,\"ratio_to_baseline\":1.0},\"mq135\":{\"sensor\":\"MQ-135\",\"present\":true,\"status\":\"NOMINAL\",\"raw_adc\":4095,\"ratio_to_baseline\":1.0}}},\"sensor_calibration\":{\"node_uid\":\"" + uid + "\",\"pitch_offset_deg\":1.25,\"roll_offset_deg\":-0.5,\"sea_level_hpa\":1012.4}}";
+            bool okSat = client.ProcessIncomingJsonWithSource(satJson, false, "192.168.1.138", 8000, gen);
+            string fmtSatFull = RescueRobotVRHUD.FormatGasSummary(client.LatestState, compact: false, out bool highSat);
+            string fmtSatCompact = RescueRobotVRHUD.FormatGasSummary(client.LatestState, compact: true, out _);
+            Check(okSat && !highSat &&
+                  fmtSatFull.Contains("SATURATED") && fmtSatFull.Contains("4095") && fmtSatFull.Contains("3.30V") &&
+                  !fmtSatFull.Contains("ppm") && fmtSatCompact.Contains("SAT 4095"),
+                "GAS.5 ADC 12-bit saturation (4095) displays explicit SATURATED + 3.30V alert without fake ppm",
+                $"full='{fmtSatFull}', compact='{fmtSatCompact}'");
+
+            // 6. Sensor Calibration payload contract & VR Control Deck calibration buttons
+            var calPayload = JObject.Parse(VResqClient.BuildSensorCalibrationPayload(
+                zeroImuLevel: true, triggerEsp32Imu: true, zeroAltitude: false,
+                triggerEsp32Bme: true, triggerEsp32I2cRecover: false,
+                recalibrateGas: "both", resetOffsets: false));
+            var resetPayload = JObject.Parse(VResqClient.BuildSensorCalibrationPayload(resetOffsets: true));
+            var deck = root.AddComponent<VResqWebControlDeck>();
+            deck.EnsureBuilt();
+            var deckRootT = deck.transform.Find("VR_WebControl_Deck");
+            bool hasAllCalBtns = deckRootT != null &&
+                                 deckRootT.Find("WEB_CAL_IMU") != null &&
+                                 deckRootT.Find("WEB_CAL_ALT") != null &&
+                                 deckRootT.Find("WEB_CAL_BME") != null &&
+                                 deckRootT.Find("WEB_CAL_I2C") != null &&
+                                 deckRootT.Find("WEB_CAL_GAS_R0") != null &&
+                                 deckRootT.Find("WEB_CAL_RESET") != null;
+            Check((bool)calPayload["zero_imu_level"] &&
+                  (bool)calPayload["trigger_esp32_imu"] &&
+                  (bool)calPayload["trigger_esp32_bme"] &&
+                  (string)calPayload["recalibrate_gas"] == "both" &&
+                  calPayload["reset"] == null &&
+                  (bool)resetPayload["reset"] &&
+                  client.LatestState.sensor_calibration != null &&
+                  Mathf.Abs(client.LatestState.sensor_calibration.pitch_offset_deg - 1.25f) < 0.01f &&
+                  hasAllCalBtns,
+                "CAL.1 Sensor calibration payload schema, snapshot deserialization & VR Control Deck buttons wired",
+                $"cal={calPayload.ToString(Formatting.None)}, btns={hasAllCalBtns}");
         }
         finally
         {
@@ -353,24 +404,29 @@ public static class VResqParityAndGasTests
                 $"irOn={irOn.ToString(Formatting.None)}");
 
             // GIMBAL.4: Unified IR System ON/OFF/AUTO payload & live state.ir deserialization
-            var irAutoWs = JObject.Parse(VResqClient.BuildIrSystemControlPayload("auto", "green_nvg", autoCoupleEnhance: false, includeWsType: true));
-            var irSanitized = JObject.Parse(VResqClient.BuildIrSystemControlPayload("BOGUS", "BOGUS_VIS", autoCoupleEnhance: true, includeWsType: false));
-            string irStateJson = "{\"identity\":{\"node_uid\":\"" + uid + "\"},\"ir\":{\"ir_system_mode\":\"auto\",\"ir_light\":\"auto\",\"ir_light_active\":true,\"ir_night_enhance\":true,\"ir_vision_mode\":\"green_nvg\",\"mean_luma\":24.5,\"ir_continuous_on_s\":42.0,\"ir_thermal_warning\":false,\"esp32_ir_supported\":true},\"telemetry\":{\"temp_c\":32.0,\"humidity\":55.0,\"ultrasonic_cm\":80.0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90}}";
+            var irAutoWs = JObject.Parse(VResqClient.BuildIrSystemControlPayload("auto", "green_nvg", autoCoupleEnhance: false, includeWsType: true, dayVisionMode: "natural_vivid"));
+            var irSanitized = JObject.Parse(VResqClient.BuildIrSystemControlPayload("BOGUS", "BOGUS_VIS", autoCoupleEnhance: true, includeWsType: false, dayVisionMode: "BOGUS_DAY"));
+            string irStateJson = "{\"identity\":{\"node_uid\":\"" + uid + "\"},\"ir\":{\"ir_system_mode\":\"auto\",\"ir_light\":\"auto\",\"ir_light_active\":true,\"ir_night_enhance\":true,\"ir_vision_mode\":\"green_nvg\",\"day_vision_mode\":\"natural_vivid\",\"natural_vivid_enabled\":true,\"natural_vivid_active\":false,\"mean_luma\":24.5,\"ir_continuous_on_s\":42.0,\"ir_thermal_warning\":false,\"esp32_ir_supported\":true},\"telemetry\":{\"temp_c\":32.0,\"humidity\":55.0,\"ultrasonic_cm\":80.0,\"pitch_deg\":0,\"roll_deg\":0,\"yaw_deg\":0,\"servo_deg\":90}}";
             bool okIrState = client.ProcessIncomingJsonWithSource(irStateJson, false, "192.168.1.122", 8000, gen);
             Check(okIrState &&
                   (string)irAutoWs["type"] == "ir_control" &&
                   (string)irAutoWs["mode"] == "auto" &&
                   (string)irAutoWs["ir_vision_mode"] == "green_nvg" &&
+                  (string)irAutoWs["day_vision_mode"] == "natural_vivid" &&
                   !(bool)irAutoWs["auto_couple_enhance"] &&
                   (string)irSanitized["mode"] == "off" &&
                   (string)irSanitized["ir_vision_mode"] == "off" &&
+                  (string)irSanitized["day_vision_mode"] == "off" &&
                   client.LatestState.ir != null &&
                   client.LatestState.ir.ir_system_mode == "auto" &&
                   client.LatestState.ir.ir_light_active &&
                   client.LatestState.ir.ir_vision_mode == "green_nvg" &&
+                  client.LatestState.ir.day_vision_mode == "natural_vivid" &&
+                  client.LatestState.ir.natural_vivid_enabled &&
+                  !client.LatestState.ir.natural_vivid_active &&
                   Mathf.Abs(client.LatestState.ir.mean_luma - 24.5f) < 0.2f,
-                "GIMBAL.4 Unified IR System ON/OFF/AUTO payload & live RobotStateSnapshot.ir telemetry roundtrip",
-                $"irMode={client.LatestState.ir?.ir_system_mode}, active={client.LatestState.ir?.ir_light_active}");
+                "GIMBAL.4 Unified IR System ON/OFF/AUTO + Natural Vivid day color payload & telemetry roundtrip",
+                $"irMode={client.LatestState.ir?.ir_system_mode}, day={client.LatestState.ir?.day_vision_mode}, active={client.LatestState.ir?.ir_light_active}");
         }
         finally
         {

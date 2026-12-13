@@ -31,12 +31,14 @@ namespace VResQ.HMI
         private bool _aiEnabled = true;
         private string _irMode = "off";
         private string _irVisionMode = "off";
+        private string _dayVisionMode = "off";
         private bool _gimbalHoldActive = false;
         private float _gimbalHoldPan = 0f;
         private float _gimbalHoldTilt = 0f;
         private float _nextGimbalJogSend = 0f;
         private TextMeshProUGUI _irLightLabel;
         private TextMeshProUGUI _irEnhanceLabel;
+        private TextMeshProUGUI _dayVividLabel;
         private TextMeshProUGUI _gripToggleLabel;
         private float _nextRefresh;
 
@@ -103,9 +105,9 @@ namespace VResQ.HMI
             if (_client == null) _client = GetComponent<VResqClient>();
             if (_teleop == null) _teleop = GetComponent<VResqTeleopController>();
 
-            var root = CreateRect("VR_WebControl_Deck", transform, new Vector2(0f, -205f), new Vector2(1260f, 580f));
+            var root = CreateRect("VR_WebControl_Deck", transform, new Vector2(0f, -205f), new Vector2(1260f, 640f));
             root.localPosition = new Vector3(0f, -205f, -12f);
-            root.gameObject.AddComponent<Image>().color = new Color(0.015f, 0.055f, 0.085f, 0.96f);
+            VResqCyberStyle.ApplyPanel(root.gameObject.AddComponent<Image>(), VResqCyberStyle.BgCarbonSolid);
             deckRoot = root.gameObject;
 
             // Header + Close
@@ -189,21 +191,31 @@ namespace VResQ.HMI
             CreateButton(root, "WEB_FORM_HOLD", "HOLD", new Vector2(550f, -112f), new Vector2(124f, 36f), new Color(0.10f, 0.22f, 0.36f), () => _client?.SendSwarmMissionCommand("set_formation", "hold"));
 
             CreateButton(root, "WEB_RESCAN", "RESCAN LAN", new Vector2(290f, -184f), new Vector2(124f, 44f), new Color(0.05f, 0.32f, 0.38f), () => GetComponent<VResqAutoDiscovery>()?.RequestRescan());
-            var gripBtn = CreateButton(root, "WEB_GRIP_DEADMAN", "GRIP REQ: ON", new Vector2(420f, -184f), new Vector2(124f, 44f), new Color(0.14f, 0.26f, 0.38f), ToggleQuestGripDeadman);
+            var gripBtn = CreateButton(root, "WEB_GRIP_DEADMAN", "GRIP REQ: OFF", new Vector2(420f, -184f), new Vector2(124f, 44f), new Color(0.14f, 0.26f, 0.38f), ToggleQuestGripDeadman);
             _gripToggleLabel = gripBtn.GetComponentInChildren<TextMeshProUGUI>();
             CreateButton(root, "WEB_NODES", "OPEN NODES", new Vector2(550f, -184f), new Vector2(124f, 44f), new Color(0.05f, 0.26f, 0.38f), () => { SetOpen(false); GetComponent<VResqOperationsPanel>()?.Show("Swarm"); });
 
             // Bottom Strip: 2x MG996R 360° Pan/Tilt Hold-to-Jog + 3W IR Night Vision
-            CreateHoldGimbalButton(root, "WEB_GIMBAL_L", "PAN ◀", new Vector2(-540f, -244f), new Vector2(124f, 42f), -0.72f, 0f);
-            CreateHoldGimbalButton(root, "WEB_GIMBAL_R", "PAN ▶", new Vector2(-408f, -244f), new Vector2(124f, 42f), 0.72f, 0f);
-            CreateHoldGimbalButton(root, "WEB_GIMBAL_UP", "TILT ▲", new Vector2(-276f, -244f), new Vector2(124f, 42f), 0f, 0.72f);
-            CreateHoldGimbalButton(root, "WEB_GIMBAL_DN", "TILT ▼", new Vector2(-144f, -244f), new Vector2(124f, 42f), 0f, -0.72f);
+            CreateHoldGimbalButton(root, "WEB_GIMBAL_L", "PAN <", new Vector2(-540f, -244f), new Vector2(124f, 42f), -0.72f, 0f);
+            CreateHoldGimbalButton(root, "WEB_GIMBAL_R", "PAN >", new Vector2(-408f, -244f), new Vector2(124f, 42f), 0.72f, 0f);
+            CreateHoldGimbalButton(root, "WEB_GIMBAL_UP", "TILT ^", new Vector2(-276f, -244f), new Vector2(124f, 42f), 0f, 0.72f);
+            CreateHoldGimbalButton(root, "WEB_GIMBAL_DN", "TILT v", new Vector2(-144f, -244f), new Vector2(124f, 42f), 0f, -0.72f);
             CreateButton(root, "WEB_GIMBAL_STOP", "GIMBAL STOP", new Vector2(-12f, -244f), new Vector2(124f, 42f), new Color(0.62f, 0.10f, 0.16f), () => StopGimbalHold(sendStop: true));
-            CreateButton(root, "WEB_GIMBAL_ZERO", "ZERO WRAP", new Vector2(120f, -244f), new Vector2(124f, 42f), new Color(0.14f, 0.24f, 0.34f), () => _client?.SendIrNightVisionCommand(null, null, resetTravel: true));
-            var irLightBtn = CreateButton(root, "WEB_IR_LIGHT", "IR SYS: OFF", new Vector2(300f, -244f), new Vector2(210f, 42f), new Color(0.32f, 0.12f, 0.22f), ToggleIrLight);
+            CreateButton(root, "WEB_GIMBAL_ZERO", "ZERO WRAP", new Vector2(114f, -244f), new Vector2(114f, 42f), new Color(0.14f, 0.24f, 0.34f), () => _client?.SendIrNightVisionCommand(null, null, resetTravel: true));
+            var irLightBtn = CreateButton(root, "WEB_IR_LIGHT", "IR SYS: OFF", new Vector2(246f, -244f), new Vector2(140f, 42f), new Color(0.32f, 0.12f, 0.22f), ToggleIrLight);
             _irLightLabel = irLightBtn.GetComponentInChildren<TextMeshProUGUI>();
-            var irEnhBtn = CreateButton(root, "WEB_IR_ENHANCE", "IR ENHANCE: OFF", new Vector2(520f, -244f), new Vector2(200f, 42f), new Color(0.08f, 0.30f, 0.26f), ToggleIrNightEnhance);
+            var irEnhBtn = CreateButton(root, "WEB_IR_ENHANCE", "IR: OFF", new Vector2(394f, -244f), new Vector2(140f, 42f), new Color(0.08f, 0.30f, 0.26f), ToggleIrNightEnhance);
             _irEnhanceLabel = irEnhBtn.GetComponentInChildren<TextMeshProUGUI>();
+            var dayVividBtn = CreateButton(root, "WEB_DAY_VIVID", "COLOR: RAW", new Vector2(542f, -244f), new Vector2(142f, 42f), new Color(0.06f, 0.32f, 0.44f), ToggleDayVividColor);
+            _dayVividLabel = dayVividBtn.GetComponentInChildren<TextMeshProUGUI>();
+
+            // Calibration & Gas R0 Strip (matches Web Dashboard /api/sensors/calibration + /api/gas/recalibrate)
+            CreateButton(root, "WEB_CAL_IMU", "CAL IMU 0°", new Vector2(-505f, -294f), new Vector2(190f, 38f), new Color(0.08f, 0.28f, 0.38f), () => _client?.SendSensorCalibrationCommand(zeroImuLevel: true, triggerEsp32Imu: true, label: "Zero IMU Level"));
+            CreateButton(root, "WEB_CAL_ALT", "ZERO ALT", new Vector2(-303f, -294f), new Vector2(190f, 38f), new Color(0.08f, 0.28f, 0.38f), () => _client?.SendSensorCalibrationCommand(zeroAltitude: true, label: "Zero Altitude"));
+            CreateButton(root, "WEB_CAL_BME", "RE-INIT BME", new Vector2(-101f, -294f), new Vector2(190f, 38f), new Color(0.10f, 0.26f, 0.36f), () => _client?.SendSensorCalibrationCommand(triggerEsp32Bme: true, label: "Re-init BME280"));
+            CreateButton(root, "WEB_CAL_I2C", "I2C RECOVER", new Vector2(101f, -294f), new Vector2(190f, 38f), new Color(0.28f, 0.22f, 0.08f), () => _client?.SendSensorCalibrationCommand(triggerEsp32I2cRecover: true, label: "I2C Bus Recover"));
+            CreateButton(root, "WEB_CAL_GAS_R0", "RECAL GAS R0", new Vector2(303f, -294f), new Vector2(190f, 38f), new Color(0.06f, 0.36f, 0.28f), () => _client?.SendGasRecalibrateCommand("both"));
+            CreateButton(root, "WEB_CAL_RESET", "RESET CAL", new Vector2(505f, -294f), new Vector2(190f, 38f), new Color(0.38f, 0.14f, 0.16f), () => _client?.SendSensorCalibrationCommand(resetOffsets: true, label: "Reset Cal Offsets"));
 
             deckRoot.SetActive(false);
         }
@@ -271,7 +283,24 @@ namespace VResQ.HMI
             if (_irEnhanceLabel != null)
             {
                 string tag = _irVisionMode == "green_nvg" ? "NVG" : (_irVisionMode == "mono_clahe" ? "CLAHE" : "OFF");
-                _irEnhanceLabel.text = $"IR ENHANCE: {tag}";
+                _irEnhanceLabel.text = $"IR: {tag}";
+            }
+            RefreshStatus();
+        }
+
+        private void ToggleDayVividColor()
+        {
+            if (_client != null)
+            {
+                _dayVisionMode = _client.ToggleNaturalVividColor();
+            }
+            else
+            {
+                _dayVisionMode = _dayVisionMode == "natural_vivid" ? "off" : "natural_vivid";
+            }
+            if (_dayVividLabel != null)
+            {
+                _dayVividLabel.text = _dayVisionMode == "natural_vivid" ? "COLOR: VIVID" : "COLOR: RAW";
             }
             RefreshStatus();
         }
@@ -321,6 +350,7 @@ namespace VResQ.HMI
             {
                 if (!string.IsNullOrEmpty(irInfo.ir_system_mode)) _irMode = irInfo.ir_system_mode.ToLowerInvariant();
                 if (!string.IsNullOrEmpty(irInfo.ir_vision_mode)) _irVisionMode = irInfo.ir_vision_mode.ToLowerInvariant();
+                if (!string.IsNullOrEmpty(irInfo.day_vision_mode)) _dayVisionMode = irInfo.day_vision_mode.ToLowerInvariant();
                 if (_irLightLabel != null)
                 {
                     string sub = _irMode == "auto" ? (irInfo.ir_light_active ? " (ON)" : " (STBY)") : "";
@@ -329,7 +359,13 @@ namespace VResQ.HMI
                 if (_irEnhanceLabel != null)
                 {
                     string vtag = _irVisionMode == "green_nvg" ? "NVG" : (_irVisionMode == "mono_clahe" || irInfo.ir_night_enhance ? "CLAHE" : "OFF");
-                    _irEnhanceLabel.text = $"IR ENHANCE: {vtag}";
+                    _irEnhanceLabel.text = $"IR: {vtag}";
+                }
+                if (_dayVividLabel != null)
+                {
+                    _dayVividLabel.text = irInfo.natural_vivid_active
+                        ? "COLOR: VIVID"
+                        : (_dayVisionMode == "natural_vivid" ? "COLOR: STBY" : "COLOR: RAW");
                 }
             }
             string irThermalTag = irInfo != null && irInfo.ir_thermal_warning ? " | IR 3W HOT!" : "";
@@ -339,7 +375,13 @@ namespace VResQ.HMI
             string estopTag = _client != null && _client.LatestState != null && _client.LatestState.estop ? " | E-STOP LATCHED!" : "";
             int srv = _teleop != null ? _teleop.currentServoDeg : 90;
             int spd = _teleop != null ? Mathf.RoundToInt(_teleop.speedScale * 100f) : 75;
-            statusText.text = $"TARGET: {host} [{stateTag} | {wsTag}]  |  {leaseTag}  |  {armTag}{estopTag}  |  IR:{_irMode.ToUpperInvariant()}{irThermalTag}  |  SPD {spd}%  |  SRV {srv} deg  |  {_client?.LastCommandStatus}";
+            string linkPort = _client != null && _client.LatestState != null && !string.IsNullOrEmpty(_client.LatestState.serial_port)
+                ? _client.LatestState.serial_port
+                : "--";
+            int cmdRx = _client != null && _client.LatestState != null && _client.LatestState.telemetry != null
+                ? _client.LatestState.telemetry.esp32_cmd_rx_ok
+                : 0;
+            statusText.text = $"TARGET: {host} [{stateTag} | {wsTag} | {linkPort} RX:{cmdRx}]  |  {leaseTag}  |  {armTag}{estopTag}  |  IR:{_irMode.ToUpperInvariant()}{irThermalTag}  |  SPD {spd}%  |  SRV {srv} deg  |  {_client?.LastCommandStatus}";
 
             if (gasStatusText != null)
             {
@@ -403,11 +445,12 @@ namespace VResQ.HMI
         {
             var rt = CreateRect(name, parent, pos, size);
             var img = rt.gameObject.AddComponent<Image>();
-            img.color = bg;
+            VResqCyberStyle.ApplyButton(img, bg);
             var btn = rt.gameObject.AddComponent<Button>();
             btn.targetGraphic = img;
             if (onClick != null) btn.onClick.AddListener(() => onClick());
-            CreateLabel(rt, label, Vector2.zero, size - new Vector2(8f, 4f), 16f, Color.white, TextAlignmentOptions.Center);
+            var lbl = CreateLabel(rt, label, Vector2.zero, size - new Vector2(8f, 4f), 15f, VResqCyberStyle.TextPrimary, TextAlignmentOptions.Center);
+            lbl.fontStyle = FontStyles.Bold;
             return btn;
         }
     }
