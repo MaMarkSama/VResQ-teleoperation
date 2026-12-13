@@ -8,39 +8,39 @@ public static class VResqControlsBuilder
 {
     public static GameObject Configure(Transform parent)
     {
-        var root = Rect("Operator_Controls", parent, Vector2.zero, new Vector2(1610, 740));
+        var root = Rect("Operator_Controls", parent, Vector2.zero, new Vector2(1610, 700));
         var control = root.gameObject.AddComponent<VResqControlPanel>();
 
-        // Left & Right Aether-Titanium chamfered cards (non-raycast decorative frames)
-        CardFrame(root, "Card_DriveTuning", new Vector2(-420, -45), new Vector2(740, 620), VResqCyberStyle.BgCard, VResqCyberStyle.AccentIce);
-        CardFrame(root, "Card_MappingAndSafety", new Vector2(410, -45), new Vector2(740, 620), VResqCyberStyle.BgCard, VResqCyberStyle.AccentAmber);
+        // Left & Right Aether-Titanium chamfered cards (cleanly inside Operations_Data between Y=-400 and Y=+235)
+        CardFrame(root, "Card_DriveTuning", new Vector2(-420, -45), new Vector2(740, 540), VResqCyberStyle.BgCard, VResqCyberStyle.AccentIce);
+        CardFrame(root, "Card_MappingAndSafety", new Vector2(410, -45), new Vector2(740, 540), VResqCyberStyle.BgCard, VResqCyberStyle.AccentAmber);
 
-        control.speed = Slider(root, "Speed limit", -420, 195, .2f, 1);
-        control.deadzone = Slider(root, "Stick deadzone", -420, 85, .05f, .5f);
-        control.steering = Slider(root, "Steering gain", -420, -25, .2f, 1.5f);
-        control.servo = Slider(root, "Servo pan", -420, -135, 20, 160);
-        control.grip = Toggle(root, "Hold left grip to drive", -420, -220);
-        control.invertDrive = Toggle(root, "Invert forward / reverse", -420, -276);
-        control.invertSteering = Toggle(root, "Invert steering", -420, -332);
+        control.speed = Slider(root, "Speed limit", -420, 165, .2f, 1);
+        control.deadzone = Slider(root, "Stick deadzone", -420, 75, .05f, .5f);
+        control.steering = Slider(root, "Steering gain", -420, -15, .2f, 1.5f);
+        control.servo = Slider(root, "Servo pan", -420, -105, 20, 160);
+        control.grip = Toggle(root, "Hold left grip to drive", -420, -172);
+        control.invertDrive = Toggle(root, "Invert forward / reverse", -420, -224);
+        control.invertSteering = Toggle(root, "Invert steering", -420, -276);
         control.mapping = new TMP_Dropdown[4];
         string[] names = { "A", "X", "Y", "Right stick click" };
         for (int i = 0; i < 4; i++)
         {
-            Label(root, names[i], new Vector2(410, 232 - i * 102), new Vector2(660, 34));
-            control.mapping[i] = Dropdown(root, "Mapping_" + i, new Vector2(410, 186 - i * 102), 660);
+            Label(root, names[i], new Vector2(410, 200 - i * 86), new Vector2(660, 28));
+            control.mapping[i] = Dropdown(root, "Mapping_" + i, new Vector2(410, 160 - i * 86), 660);
         }
-        control.backToLive = Button(root, "<< Return to Live", new Vector2(235, -242), 315);
+        control.backToLive = Button(root, "<< Return to Live", new Vector2(235, -188), 315);
         control.backToLive.image.color = VResqCyberStyle.BtnCyan;
-        control.arm = Button(root, "Arm and return Live", new Vector2(585, -242), 315);
+        control.arm = Button(root, "Arm and return Live", new Vector2(585, -188), 315);
         control.arm.image.color = VResqCyberStyle.BtnEmerald;
-        control.stop = Button(root, "E-STOP", new Vector2(235, -314), 315);
+        control.stop = Button(root, "E-STOP", new Vector2(235, -256), 315);
         control.stop.image.color = VResqCyberStyle.BtnCrimson;
-        control.reset = Button(root, "Reset E-stop", new Vector2(585, -314), 315);
+        control.reset = Button(root, "Reset E-stop", new Vector2(585, -256), 315);
         control.reset.image.color = VResqCyberStyle.BtnAmber;
-        control.save = Button(root, "Save profile", new Vector2(410, -430), 665);
-        control.headsetTest = Button(root, "Headset-only test", new Vector2(-420, -430), 680);
-        control.live = Label(root, "DISARMED", new Vector2(0, 365), new Vector2(1610, 138));
-        control.live.fontSize = 22;
+        control.save = Button(root, "Save profile", new Vector2(410, -346), 665);
+        control.headsetTest = Button(root, "Headset-only test", new Vector2(-420, -346), 680);
+        control.live = Label(root, "DISARMED", new Vector2(0, 265), new Vector2(1580, 56));
+        control.live.fontSize = 20;
         return root.gameObject;
     }
 

@@ -233,7 +233,8 @@ public static class UnifiedOperationV3Editor
         shell.simulationLab = sim;
         shell.benchmarkReplay = replay;
 
-        // Default to PILOT_LAYOUT (original VR teleoperation cockpit stays primary & unobstructed)
+        // Default to PILOT_LAYOUT and pre-dock onto Tactical_VR_HUD_Root so EditMode & frame 0 have ZERO overlap
+        shell.DockToOperationsHud();
         layoutMgr.SetLayout(OperationLayoutMode.PILOT_LAYOUT);
         shell.RenderActiveTab();
 

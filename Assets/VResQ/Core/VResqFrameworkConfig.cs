@@ -53,12 +53,12 @@ namespace VResQ.Core
         public float centerMonitorOpacityInSurround = 1.0f;
 
         // 3. HUD Ergonomics & Visual Theme
-        public int profileSchemaVersion = 7;
+        public int profileSchemaVersion = 8;
         public CockpitTheme theme = CockpitTheme.CyberCyan;
         public float hudDistance = 1.06f;
         public float hudHeightOffset = -0.02f;
-        public float hudScale = 0.00084f;
-        public float wingPanelAngle = 26f;
+        public float hudScale = 0.00078f;
+        public float wingPanelAngle = 18f;
         public float panelOpacity = 0.93f;
         public bool smoothFollowHead = true;
         public float followDeadzoneAngle = 18f;
@@ -152,14 +152,13 @@ namespace VResQ.Core
                 {
                     string json = File.ReadAllText(ConfigFilePath);
                     JsonUtility.FromJsonOverwrite(json, Profile);
-                    if (Profile.profileSchemaVersion < 5)
+                    if (Profile.profileSchemaVersion < 8)
                     {
-                        Profile.profileSchemaVersion = 5;
-                        if (Profile.hudDistance > 1.06f) Profile.hudDistance = 1.04f;
+                        Profile.profileSchemaVersion = 8;
+                        Profile.hudDistance = 1.06f;
                         Profile.hudHeightOffset = -0.02f;
-                        if (Profile.hudScale < 0.00088f) Profile.hudScale = 0.00088f;
-                        if (Profile.wingPanelAngle < 30f) Profile.wingPanelAngle = 32f;
-                        if (Profile.surroundRadius > 2.05f) Profile.surroundRadius = 1.95f;
+                        Profile.hudScale = 0.00078f;
+                        Profile.wingPanelAngle = 18f;
                         Profile.panelOpacity = Mathf.Max(Profile.panelOpacity, 0.93f);
                         Profile.questGripRequired = false;
                         if (Profile.stickDeadzone > 0.07f) Profile.stickDeadzone = 0.06f;

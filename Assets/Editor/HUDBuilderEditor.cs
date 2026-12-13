@@ -106,8 +106,8 @@ public class HUDBuilderEditor : EditorWindow
         }
 
         RectTransform rootRect = hudRoot.GetComponent<RectTransform>();
-        rootRect.sizeDelta = new Vector2(2120f, 1280f);
-        rootRect.localScale = new Vector3(0.00084f, 0.00084f, 0.00084f);
+        rootRect.sizeDelta = new Vector2(2240f, 1460f);
+        rootRect.localScale = new Vector3(0.00078f, 0.00078f, 0.00078f);
 
         // 5. Attach Core Framework Components
         VResqFrameworkConfig cfg = hudRoot.AddComponent<VResqFrameworkConfig>();
@@ -159,55 +159,57 @@ public class HUDBuilderEditor : EditorWindow
         Color cTextLight = VResqCyberStyle.TextPrimary;
 
         // =========================================================================
-        // 1. TOP COMMAND BAR + WEB DASHBOARD OPS & SENSOR STRIP (1940 x 108 at Y = +485)
+        // 1. TOP COMMAND BAR + WEB DASHBOARD OPS & SENSOR STRIP (1980 x 112 at Y = +451)
+        //    Cleanly separated from UnifiedTabBar (+563..+605), HMI Ribbon (+521..+551), and Wings (+378)
         // =========================================================================
-        GameObject topBar = CreatePanel("TopBar", hudRoot.transform, new Vector2(0f, 485f), new Vector2(1940f, 108f), cPanelBg);
+        GameObject topBar = CreatePanel("TopBar", hudRoot.transform, new Vector2(0f, 451f), new Vector2(1980f, 112f), cPanelBg);
         topBar.AddComponent<RectMask2D>();
         ctrl.themePanelBackgrounds.Add(topBar.GetComponent<Image>());
-        CreateSciFiFrame(topBar.transform, new Vector2(1940f, 108f), cCyanDim, cCyan, 20f);
+        CreateSciFiFrame(topBar.transform, new Vector2(1980f, 112f), cCyanDim, cCyan, 20f);
 
-        // Top Row (Y = +28)
+        // Top Row (Y = +32, h = 30 -> [+17, +47], zero overlap with Divider at Y = +10)
         ctrl.robotIdText = CreateTMP("RobotID", topBar.transform, "[T1] V-RESQ NODE ZERO  [COMMANDER]  •  AUTO-DISCOVERY",
-            new Vector2(-695f, 28f), new Vector2(510f, 34f), 18, cCyan, TextAlignmentOptions.Left, true);
+            new Vector2(-715f, 32f), new Vector2(510f, 30f), 17, cCyan, TextAlignmentOptions.Left, true);
         ctrl.themeAccentGraphics.Add(ctrl.robotIdText);
 
         ctrl.latencyText = CreateTMP("Latency", topBar.transform, "HYBRID UDP+WS  |  CAM: CONNECTING...",
-            new Vector2(-215f, 28f), new Vector2(410f, 34f), 15, cGreen, TextAlignmentOptions.Center, true);
+            new Vector2(-225f, 32f), new Vector2(420f, 30f), 14, cGreen, TextAlignmentOptions.Center, true);
 
         ctrl.viewModeBadgeText = CreateTMP("ViewModeBadge", topBar.transform, "[VIEW] EXTERNAL WORLD + FPV [Y/V]",
-            new Vector2(205f, 28f), new Vector2(390f, 34f), 14, cAmber, TextAlignmentOptions.Center, true);
+            new Vector2(200f, 32f), new Vector2(390f, 30f), 14, cAmber, TextAlignmentOptions.Center, true);
 
         ctrl.aiStatusBadgeText = CreateTMP("AIStatusBadge", topBar.transform, "AI: STANDBY (0 LIVE | -- FPS)",
-            new Vector2(580f, 28f), new Vector2(330f, 34f), 14, cPlasmaTeal, TextAlignmentOptions.Center, true);
+            new Vector2(575f, 32f), new Vector2(320f, 30f), 14, cPlasmaTeal, TextAlignmentOptions.Center, true);
 
         ctrl.clockText = CreateTMP("Clock", topBar.transform, "MISSION 00:00:00",
-            new Vector2(845f, 28f), new Vector2(180f, 34f), 16, Color.white, TextAlignmentOptions.Right, true);
+            new Vector2(855f, 32f), new Vector2(210f, 30f), 15, Color.white, TextAlignmentOptions.Right, true);
 
-        CreateBox("TopBar_Divider", topBar.transform, new Vector2(0f, 6f), new Vector2(1900f, 1.5f), cCyanDim);
+        CreateBox("TopBar_Divider", topBar.transform, new Vector2(0f, 10f), new Vector2(1940f, 1.5f), cCyanDim);
 
-        // Middle Row (Y = -10): Web Dashboard Ops Strip
+        // Middle Row (Y = -10, h = 24 -> [-22, +2]): Web Dashboard Ops Strip
         ctrl.opsStripText = CreateTMP("OpsStrip", topBar.transform,
             "<b>Robot:</b> discovering...   |   <b>Serial:</b> standby   |   <b>FSM:</b> IDLE   |   <b>Action:</b> <color=#00F0FF>idle</color>",
-            new Vector2(-105f, -10f), new Vector2(1690f, 26f), 14, cTextLight, TextAlignmentOptions.Left, false);
+            new Vector2(-100f, -10f), new Vector2(1720f, 24f), 14, cTextLight, TextAlignmentOptions.Left, false);
 
-        // Bottom Row (Y = -34): Web Dashboard 6-Sensor Strip
+        // Bottom Row (Y = -38, h = 24 -> [-50, -26]): Web Dashboard 6-Sensor Strip (4px clean gap below OpsStrip)
         ctrl.sensorStripText = CreateTMP("SensorStrip", topBar.transform,
             "<b>Ultrasonic:</b> -- cm   |   <b>BME280:</b> standby   |   <b>MPU6050:</b> standby   |   <b>OLED:</b> Page 0   |   <b>Fused Yaw:</b> <color=#00F0FF>--</color>",
-            new Vector2(-105f, -34f), new Vector2(1690f, 26f), 14, cTextLight, TextAlignmentOptions.Left, false);
+            new Vector2(-100f, -38f), new Vector2(1720f, 24f), 14, cTextLight, TextAlignmentOptions.Left, false);
 
         CreateButton("BTN_EXT_CAM_TOP", topBar.transform, "[EXT/CAM] [Y]",
-            new Vector2(860f, -22f), new Vector2(165f, 44f), new Color(0.0f, 0.44f, 0.48f, 0.96f), 14);
+            new Vector2(872f, -24f), new Vector2(176f, 48f), new Color(0.0f, 0.44f, 0.48f, 0.96f), 14);
 
         // =========================================================================
-        // 2. LEFT WING PANEL (450 x 800 at X = -755, Y = -6) — 2 SELECTABLE PAGES
+        // 2. LEFT WING PANEL (460 x 800 at X = -785, Y = -22) — 2 SELECTABLE PAGES
         //    Page 0: Tactical Radar, Swarm Fleet & OLED | Page 1: Command Deck
         // =========================================================================
-        GameObject leftPanel = CreatePanel("LeftPanel_Map", hudRoot.transform, new Vector2(-755f, -6f), new Vector2(450f, 800f), cPanelBg);
+        GameObject leftPanel = CreatePanel("LeftPanel_Map", hudRoot.transform, new Vector2(-785f, -22f), new Vector2(460f, 800f), cPanelBg);
         leftPanel.AddComponent<RectMask2D>();
         ctrl.leftPanelRect = leftPanel.GetComponent<RectTransform>();
+        ctrl.leftPanelRect.localScale = new Vector3(0.95f, 0.94f, 1f);
         ctrl.leftPanelRect.localEulerAngles = new Vector3(0f, -cfg.Profile.wingPanelAngle, 0f);
         ctrl.themePanelBackgrounds.Add(leftPanel.GetComponent<Image>());
-        CreateSciFiFrame(leftPanel.transform, new Vector2(450f, 800f), cCyanDim, cCyan, 22f);
+        CreateSciFiFrame(leftPanel.transform, new Vector2(460f, 800f), cCyanDim, cCyan, 22f);
 
         // Left Wing Tab Switcher Bar (Y = +368)
         GameObject leftTab0Btn = CreateButton("BTN_LEFT_TAB_0", leftPanel.transform, "RADAR & FLEET",
@@ -225,24 +227,24 @@ public class HUDBuilderEditor : EditorWindow
         lp0Rt.anchorMin = Vector2.zero; lp0Rt.anchorMax = Vector2.one; lp0Rt.offsetMin = Vector2.zero; lp0Rt.offsetMax = Vector2.zero;
         ctrl.leftWingPage0 = leftPage0;
 
-        // Local Map & Nav Card (416 x 284 at Y = +190)
-        GameObject radarCard = CreatePanel("Radar_Card", leftPage0.transform, new Vector2(0f, 190f), new Vector2(416f, 284f), cCardBg);
+        // Local Map & Nav Card (424 x 284 at Y = +190; 11px clean clearance between Radar border and MapCoords)
+        GameObject radarCard = CreatePanel("Radar_Card", leftPage0.transform, new Vector2(0f, 190f), new Vector2(424f, 284f), cCardBg);
         radarCard.AddComponent<RectMask2D>();
         GameObject radarScreenObj = new GameObject("Radar_Screen");
         radarScreenObj.transform.SetParent(radarCard.transform, false);
         RectTransform radarRt = radarScreenObj.AddComponent<RectTransform>();
-        radarRt.anchoredPosition = new Vector2(0f, 22f);
-        radarRt.sizeDelta = new Vector2(218f, 218f);
+        radarRt.anchoredPosition = new Vector2(0f, 26f);
+        radarRt.sizeDelta = new Vector2(204f, 204f);
         RawImage radarRawImg = radarScreenObj.AddComponent<RawImage>();
         radarRawImg.color = Color.white;
         if (VResqCyberStyle.RadarStandby != null) radarRawImg.texture = VResqCyberStyle.RadarStandby;
-        CreateBorder(radarScreenObj.transform, new Vector2(222f, 222f), cCyanDim, 1.5f);
+        CreateBorder(radarScreenObj.transform, new Vector2(208f, 208f), cCyanDim, 1.5f);
 
         VResqRadarMap radarComp = leftPanel.AddComponent<VResqRadarMap>();
         radarComp.radarRawImage = radarRawImg;
         radarComp.mapCoordsText = CreateTMP("MapCoords", radarCard.transform,
             "POSE: STANDBY\nHDG: ---.- deg  |  SERVO: 90 deg",
-            new Vector2(0f, -112f), new Vector2(396f, 44f), 13, cTextLight, TextAlignmentOptions.Center, false);
+            new Vector2(0f, -112f), new Vector2(400f, 44f), 13, cTextLight, TextAlignmentOptions.Center, false);
         ctrl.radarMap = radarComp;
 
         // Swarm Fleet Node Selector (3 Cards)
@@ -346,28 +348,28 @@ public class HUDBuilderEditor : EditorWindow
         leftPage1.SetActive(false);
 
         // =========================================================================
-        // 3. OPEN SEE-THROUGH CENTER VISOR (900 x 800 at X = 0, Y = -6)
+        // 3. OPEN SEE-THROUGH CENTER VISOR (920 x 800 at X = 0, Y = -22)
         // =========================================================================
         GameObject centerHUD = new GameObject("Center_HUD");
         centerHUD.transform.SetParent(hudRoot.transform, false);
         RectTransform centerRect = centerHUD.AddComponent<RectTransform>();
-        centerRect.anchoredPosition = new Vector2(0f, -6f);
-        centerRect.sizeDelta = new Vector2(900f, 800f);
+        centerRect.anchoredPosition = new Vector2(0f, -22f);
+        centerRect.sizeDelta = new Vector2(920f, 800f);
 
-        // Top Compass & Pose Tape Card
-        GameObject compassCard = CreatePanel("Compass_Card", centerHUD.transform, new Vector2(0f, 380f), new Vector2(740f, 38f), cPanelBg);
+        // Top Compass & Pose Tape Card (Y = +376, h = 36 -> [+358, +394] inside Center_HUD [+400])
+        GameObject compassCard = CreatePanel("Compass_Card", centerHUD.transform, new Vector2(0f, 376f), new Vector2(780f, 36f), cPanelBg);
         compassCard.AddComponent<RectMask2D>();
-        CreateSciFiFrame(compassCard.transform, new Vector2(740f, 38f), cCyanDim, cCyan, 12f);
+        CreateSciFiFrame(compassCard.transform, new Vector2(780f, 36f), cCyanDim, cCyan, 12f);
         ctrl.compassHeadingText = CreateTMP("Compass_Heading", compassCard.transform, "HDG ---.- deg  |  POSE (--, --)",
-            Vector2.zero, new Vector2(710f, 32f), 18, cCyan, TextAlignmentOptions.Center, true);
+            Vector2.zero, new Vector2(740f, 30f), 17, cCyan, TextAlignmentOptions.Center, true);
         ctrl.themeAccentGraphics.Add(ctrl.compassHeadingText);
 
-        // Transparent Open Visor Area (Enlarged 900x496 Center FPV Robot Camera Screen)
+        // Transparent Open Visor Area (900x490 at Y = +100 -> [-145, +345], 13px clear gap below Compass_Card)
         GameObject openVisorArea = new GameObject("Open_Visor_Reticle");
         openVisorArea.transform.SetParent(centerHUD.transform, false);
         RectTransform visorRt = openVisorArea.AddComponent<RectTransform>();
-        visorRt.anchoredPosition = new Vector2(0f, 102f);
-        visorRt.sizeDelta = new Vector2(900f, 496f);
+        visorRt.anchoredPosition = new Vector2(0f, 100f);
+        visorRt.sizeDelta = new Vector2(900f, 490f);
 
         // 1. Center FPV Robot Camera Screen
         GameObject videoScreenObj = new GameObject("Center_Robot_Camera_Screen");
@@ -381,7 +383,7 @@ public class HUDBuilderEditor : EditorWindow
         videoRawImg.color = new Color(0.04f, 0.065f, 0.11f, 0.96f);
         ctrl.centerVideoScreen = videoRawImg;
         camReceiver.targetRawImage = videoRawImg;
-        CreateSciFiFrame(videoScreenObj.transform, new Vector2(900f, 496f), cCyanDim, cCyan, 38f);
+        CreateSciFiFrame(videoScreenObj.transform, new Vector2(900f, 490f), cCyanDim, cCyan, 34f);
 
         // Holographic Circular MK-VI HUD Reticle (Crisp transparent PNG sprite, non-raycast)
         if (VResqCyberStyle.VisorReticle != null)
@@ -390,10 +392,10 @@ public class HUDBuilderEditor : EditorWindow
             retObj.transform.SetParent(openVisorArea.transform, false);
             var retRt = retObj.GetComponent<RectTransform>();
             retRt.anchoredPosition = Vector2.zero;
-            retRt.sizeDelta = new Vector2(390f, 390f);
+            retRt.sizeDelta = new Vector2(360f, 360f);
             var retImg = retObj.GetComponent<Image>();
             retImg.sprite = VResqCyberStyle.VisorReticle;
-            retImg.color = Color.white;
+            retImg.color = new Color(1f, 1f, 1f, 0.72f);
             retImg.raycastTarget = false;
         }
         else
@@ -402,13 +404,14 @@ public class HUDBuilderEditor : EditorWindow
             CreateBox("Reticle_H_Right", openVisorArea.transform, new Vector2(26f, 0f), new Vector2(26f, 2f), cCyan);
         }
 
-        CreateTMP("Visor_Tag_TL", openVisorArea.transform, "AETHER MK-VI // HYBRID UDP+WS + CAS-GPU", new Vector2(-285f, 226f), new Vector2(300f, 20f), 11, cCyan, TextAlignmentOptions.Left, true);
-        CreateTMP("Visor_Tag_TR", openVisorArea.transform, "[LS] DRIVE   [HEAD] TURN ROBOT   [T] TOGGLE   [B] ESTOP", new Vector2(245f, 226f), new Vector2(380f, 20f), 11, cAmber, TextAlignmentOptions.Right, true);
+        // Inset visor tags 38px from edges so they NEVER touch the CornerBrackets at +-438
+        CreateTMP("Visor_Tag_TL", openVisorArea.transform, "AETHER MK-VI // HYBRID UDP+WS + CAS-GPU", new Vector2(-235f, 224f), new Vector2(340f, 20f), 11, cCyan, TextAlignmentOptions.Left, true);
+        CreateTMP("Visor_Tag_TR", openVisorArea.transform, "[LS] DRIVE  |  [HEAD] TURN  |  [T] TOGGLE  |  [B] ESTOP", new Vector2(215f, 224f), new Vector2(380f, 20f), 11, cAmber, TextAlignmentOptions.Right, true);
 
-        CreateCornerBracket(openVisorArea.transform, new Vector2(-430f, 230f), new Vector2(1f, -1f), cAmber, 32f);
-        CreateCornerBracket(openVisorArea.transform, new Vector2(430f, 230f), new Vector2(-1f, -1f), cAmber, 32f);
-        CreateCornerBracket(openVisorArea.transform, new Vector2(-430f, -230f), new Vector2(1f, 1f), cCyan, 32f);
-        CreateCornerBracket(openVisorArea.transform, new Vector2(430f, -230f), new Vector2(-1f, 1f), cCyan, 32f);
+        CreateCornerBracket(openVisorArea.transform, new Vector2(-438f, 234f), new Vector2(1f, -1f), cAmber, 22f);
+        CreateCornerBracket(openVisorArea.transform, new Vector2(438f, 234f), new Vector2(-1f, -1f), cAmber, 22f);
+        CreateCornerBracket(openVisorArea.transform, new Vector2(-438f, -234f), new Vector2(1f, 1f), cCyan, 22f);
+        CreateCornerBracket(openVisorArea.transform, new Vector2(438f, -234f), new Vector2(-1f, 1f), cCyan, 22f);
 
         GameObject bboxContainerObj = new GameObject("AI_BBox_Container");
         bboxContainerObj.transform.SetParent(openVisorArea.transform, false);
@@ -419,57 +422,58 @@ public class HUDBuilderEditor : EditorWindow
         bboxRt.offsetMax = Vector2.zero;
         ctrl.aiBboxContainer = bboxRt;
 
-        // Gimbal & Live Controller Status Bar (Y = -174)
-        GameObject gimbalBar = CreatePanel("Gimbal_And_Controller_Bar", centerHUD.transform, new Vector2(0f, -174f), new Vector2(900f, 40f), cPanelBg);
+        // Gimbal & Live Controller Status Bar (Y = -178, h = 40 -> [-198, -158], 13px clear gap below visor)
+        GameObject gimbalBar = CreatePanel("Gimbal_And_Controller_Bar", centerHUD.transform, new Vector2(0f, -178f), new Vector2(900f, 40f), cPanelBg);
         gimbalBar.AddComponent<RectMask2D>();
         CreateSciFiFrame(gimbalBar.transform, new Vector2(900f, 40f), cCyanDim, cPlasmaTeal, 10f);
 
         ctrl.controllerStatusText = CreateTMP("ControllerStatusTxt", gimbalBar.transform,
             "[JOY] ALWAYS-READY  |  L-STICK DRIVE  |  VR HEAD-TURN ON",
-            new Vector2(-165f, 0f), new Vector2(510f, 34f), 13, cGreen, TextAlignmentOptions.Left, true);
+            new Vector2(-175f, 0f), new Vector2(500f, 32f), 13, cGreen, TextAlignmentOptions.Left, true);
 
-        ctrl.servoPanText = CreateTMP("ServoPanText", gimbalBar.transform, "SERVO: 90 deg",
-            new Vector2(175f, 0f), new Vector2(160f, 34f), 14, cCyan, TextAlignmentOptions.Right, true);
+        ctrl.servoPanText = CreateTMP("ServoPanText", gimbalBar.transform, "HEAD-TURN: 0 deg",
+            new Vector2(165f, 0f), new Vector2(150f, 32f), 13, cCyan, TextAlignmentOptions.Right, true);
 
-        GameObject servoTrack = CreateBox("Servo_Track", gimbalBar.transform, new Vector2(340f, 0f), new Vector2(140f, 8f), new Color(0.08f, 0.22f, 0.34f, 0.95f));
+        GameObject servoTrack = CreateBox("Servo_Track", gimbalBar.transform, new Vector2(345f, 0f), new Vector2(144f, 8f), new Color(0.08f, 0.22f, 0.34f, 0.95f));
         GameObject servoTick = CreateBox("Servo_Tick", servoTrack.transform, Vector2.zero, new Vector2(12f, 20f), cAmber);
         ctrl.servoTickIndicator = servoTick.GetComponent<RectTransform>();
 
-        // Drive & Propulsion Deck (Y = -284)
-        GameObject driveDeck = CreatePanel("Drive_Telemetry_Deck", centerHUD.transform, new Vector2(0f, -284f), new Vector2(900f, 152f), cPanelBg);
+        // Drive & Propulsion Deck (Y = -296, h = 166 -> [-379, -213], 15px gap below GimbalBar, 21px inside bottom)
+        // 4 strictly non-overlapping columns: Col1 [-424..-346] | Col2 [-330..-120] | Col3 [-100..+160] | Col4 [+180..+430]
+        GameObject driveDeck = CreatePanel("Drive_Telemetry_Deck", centerHUD.transform, new Vector2(0f, -296f), new Vector2(900f, 166f), cPanelBg);
         driveDeck.AddComponent<RectMask2D>();
         ctrl.themePanelBackgrounds.Add(driveDeck.GetComponent<Image>());
-        CreateSciFiFrame(driveDeck.transform, new Vector2(900f, 152f), cCyanDim, cCyan, 18f);
+        CreateSciFiFrame(driveDeck.transform, new Vector2(900f, 166f), cCyanDim, cCyan, 18f);
 
-        // Live 2D Joystick Deflection Scope
-        GameObject joyScope = CreatePanel("Joystick_Scope", driveDeck.transform, new Vector2(-355f, 10f), new Vector2(76f, 76f), cCardBg);
+        // Col 1: Live 2D Joystick Deflection Scope (X = -385, w = 78 -> [-424, -346])
+        GameObject joyScope = CreatePanel("Joystick_Scope", driveDeck.transform, new Vector2(-385f, 14f), new Vector2(76f, 76f), cCardBg);
         CreateBorder(joyScope.transform, new Vector2(76f, 76f), cCyan, 1.2f);
         CreateBox("Joy_Cross_H", joyScope.transform, Vector2.zero, new Vector2(68f, 1f), cCyanDim);
         CreateBox("Joy_Cross_V", joyScope.transform, Vector2.zero, new Vector2(1f, 68f), cCyanDim);
         GameObject joyDot = CreateBox("Joystick_Dot", joyScope.transform, Vector2.zero, new Vector2(14f, 14f), cGreen);
         ctrl.joystickDotIndicator = joyDot.GetComponent<RectTransform>();
-        CreateTMP("Joy_Lbl", driveDeck.transform, "L-STICK", new Vector2(-355f, -44f), new Vector2(90f, 22f), 12, cCyan, TextAlignmentOptions.Center, true);
+        CreateTMP("Joy_Lbl", driveDeck.transform, "L-STICK", new Vector2(-385f, -44f), new Vector2(82f, 24f), 12, cCyan, TextAlignmentOptions.Center, true);
 
-        // Left Motor Track Column
+        // Col 2: Left Motor Track Column (X = -225, w = 210 -> [-330, -120], 16px clear gap from Col 1)
         ctrl.motorLeftText = CreateTMP("Motor_L_Txt", driveDeck.transform, "L-MOTOR: 0 PWM",
-            new Vector2(-195f, 36f), new Vector2(185f, 30f), 16, cGreen, TextAlignmentOptions.Center, true);
-        ctrl.motorLeftBarFill = CreateProgressBar("Motor_L_Bar", driveDeck.transform, new Vector2(-195f, 2f), new Vector2(170f, 15f), cGreen, 0f);
+            new Vector2(-225f, 44f), new Vector2(204f, 28f), 15, cGreen, TextAlignmentOptions.Center, true);
+        ctrl.motorLeftBarFill = CreateProgressBar("Motor_L_Bar", driveDeck.transform, new Vector2(-225f, 6f), new Vector2(184f, 16f), cGreen, 0f);
         ctrl.ultrasonicDistanceText = CreateTMP("Ultrasonic_Txt", driveDeck.transform, "DISTANCE: -- cm",
-            new Vector2(-195f, -38f), new Vector2(195f, 28f), 14, cCyan, TextAlignmentOptions.Center, true);
+            new Vector2(-225f, -44f), new Vector2(204f, 28f), 14, cCyan, TextAlignmentOptions.Center, true);
 
-        // Center Speed Limit & FSM Mode Column
+        // Col 3: Center Speed Limit & FSM Mode Column (X = +30, w = 260 -> [-100, +160], 20px clear gap from Col 2)
         ctrl.speedPercentText = CreateTMP("Speed_Txt", driveDeck.transform, "SPEED: 75% (ECO 65%)",
-            new Vector2(35f, 38f), new Vector2(260f, 30f), 15, Color.white, TextAlignmentOptions.Center, true);
-        ctrl.speedBarFill = CreateProgressBar("Speed_Bar", driveDeck.transform, new Vector2(35f, 4f), new Vector2(236f, 15f), cCyan, 0.75f);
+            new Vector2(30f, 44f), new Vector2(256f, 28f), 15, Color.white, TextAlignmentOptions.Center, true);
+        ctrl.speedBarFill = CreateProgressBar("Speed_Bar", driveDeck.transform, new Vector2(30f, 6f), new Vector2(236f, 16f), cCyan, 0.75f);
         ctrl.fsmActionText = CreateTMP("FSM_Action_Txt", driveDeck.transform, "DRIVE: L 0 / R 0  •  ACTION: IDLE",
-            new Vector2(35f, -38f), new Vector2(270f, 28f), 13, cAmber, TextAlignmentOptions.Center, true);
+            new Vector2(30f, -44f), new Vector2(256f, 28f), 13, cAmber, TextAlignmentOptions.Center, true);
 
-        // Right Motor Track Column
+        // Col 4: Right Motor Track Column (X = +305, w = 250 -> [+180, +430], 20px clear gap from Col 3)
         ctrl.motorRightText = CreateTMP("Motor_R_Txt", driveDeck.transform, "R-MOTOR: 0 PWM",
-            new Vector2(295f, 36f), new Vector2(185f, 30f), 16, cGreen, TextAlignmentOptions.Center, true);
-        ctrl.motorRightBarFill = CreateProgressBar("Motor_R_Bar", driveDeck.transform, new Vector2(295f, 2f), new Vector2(170f, 15f), cGreen, 0f);
+            new Vector2(305f, 44f), new Vector2(220f, 28f), 15, cGreen, TextAlignmentOptions.Center, true);
+        ctrl.motorRightBarFill = CreateProgressBar("Motor_R_Bar", driveDeck.transform, new Vector2(305f, 6f), new Vector2(184f, 16f), cGreen, 0f);
         CreateTMP("Drive_Hint_Txt", driveDeck.transform, "[LS] DRIVE | [HEAD] TURN | [B] ESTOP",
-            new Vector2(295f, -38f), new Vector2(250f, 28f), 12, cTextLight, TextAlignmentOptions.Center, false);
+            new Vector2(305f, -44f), new Vector2(246f, 28f), 12, cTextLight, TextAlignmentOptions.Center, false);
 
         ctrl.obstacleAlertPanel = CreatePanel("Obstacle_Alert_Modal", centerHUD.transform, new Vector2(0f, 210f), new Vector2(680f, 84f), new Color(0.55f, 0.02f, 0.05f, 0.94f));
         ctrl.obstacleAlertPanel.AddComponent<RectMask2D>();
@@ -480,15 +484,16 @@ public class HUDBuilderEditor : EditorWindow
         ctrl.obstacleAlertPanel.SetActive(false);
 
         // =========================================================================
-        // 4. RIGHT WING PANEL (450 x 800 at X = +755, Y = -6) — 2 SELECTABLE PAGES
+        // 4. RIGHT WING PANEL (460 x 800 at X = +785, Y = -22) — 2 SELECTABLE PAGES
         //    Page 0: IMU, Smart Assist & Assessment | Page 1: Sensor Forecast AI
         // =========================================================================
-        GameObject rightPanel = CreatePanel("RightPanel_Diagnostics", hudRoot.transform, new Vector2(755f, -6f), new Vector2(450f, 800f), cPanelBg);
+        GameObject rightPanel = CreatePanel("RightPanel_Diagnostics", hudRoot.transform, new Vector2(785f, -22f), new Vector2(460f, 800f), cPanelBg);
         rightPanel.AddComponent<RectMask2D>();
         ctrl.rightPanelRect = rightPanel.GetComponent<RectTransform>();
+        ctrl.rightPanelRect.localScale = new Vector3(0.95f, 0.94f, 1f);
         ctrl.rightPanelRect.localEulerAngles = new Vector3(0f, cfg.Profile.wingPanelAngle, 0f);
         ctrl.themePanelBackgrounds.Add(rightPanel.GetComponent<Image>());
-        CreateSciFiFrame(rightPanel.transform, new Vector2(450f, 800f), cCyanDim, cCyan, 22f);
+        CreateSciFiFrame(rightPanel.transform, new Vector2(460f, 800f), cCyanDim, cCyan, 22f);
 
         // Right Wing Tab Switcher Bar (Y = +366)
         GameObject rightTab0Btn = CreateButton("BTN_RIGHT_TAB_0", rightPanel.transform, "TELEMETRY",
@@ -513,9 +518,9 @@ public class HUDBuilderEditor : EditorWindow
         CreateTMP("Gyro_Title", gyroCard.transform, "IMU & RADAR TWIN (8-METRIC TELEMETRY)",
             new Vector2(0f, 105f), new Vector2(388f, 22f), 13, cAmber, TextAlignmentOptions.Left, true);
 
-        GameObject horizonMaskObj = CreatePanel("Horizon_Mask", gyroCard.transform, new Vector2(-102f, 22f), new Vector2(128f, 128f), new Color(0.02f, 0.14f, 0.24f, 1f));
+        GameObject horizonMaskObj = CreatePanel("Horizon_Mask", gyroCard.transform, new Vector2(-106f, 24f), new Vector2(122f, 122f), new Color(0.02f, 0.14f, 0.24f, 1f));
         horizonMaskObj.AddComponent<RectMask2D>();
-        CreateBorder(horizonMaskObj.transform, new Vector2(128f, 128f), cCyan, 1.5f);
+        CreateBorder(horizonMaskObj.transform, new Vector2(122f, 122f), cCyan, 1.5f);
 
         GameObject horizonBallObj = new GameObject("IMU_Horizon");
         horizonBallObj.transform.SetParent(horizonMaskObj.transform, false);
@@ -610,26 +615,27 @@ public class HUDBuilderEditor : EditorWindow
         rightPage1.SetActive(false);
 
         // =========================================================================
-        // 5. BOTTOM COMMAND DECK: AUTONOMOUS MISSIONS & SPECIAL COMMANDS (1940 x 98 at Y = -468)
+        // 5. BOTTOM COMMAND DECK: AUTONOMOUS MISSIONS & SPECIAL COMMANDS (2040 x 98 at Y = -486)
+        //    12 buttons across [-1020..+1020] with uniform 10px gaps (ZERO HMI/BTN_SURVEY overlap!)
         // =========================================================================
-        GameObject bottomPanel = CreatePanel("BottomPanel_Controls", hudRoot.transform, new Vector2(0f, -468f), new Vector2(1940f, 98f), cPanelBg);
+        GameObject bottomPanel = CreatePanel("BottomPanel_Controls", hudRoot.transform, new Vector2(0f, -486f), new Vector2(2040f, 98f), cPanelBg);
         bottomPanel.AddComponent<RectMask2D>();
         ctrl.themePanelBackgrounds.Add(bottomPanel.GetComponent<Image>());
-        CreateSciFiFrame(bottomPanel.transform, new Vector2(1940f, 98f), cCyanDim, cCyan, 20f);
+        CreateSciFiFrame(bottomPanel.transform, new Vector2(2040f, 98f), cCyanDim, cCyan, 20f);
 
-        GameObject deadmanPill = CreatePanel("Deadman_Pill", bottomPanel.transform, new Vector2(-765f, 0f), new Vector2(350f, 64f), cCardBg);
+        GameObject deadmanPill = CreatePanel("Deadman_Pill", bottomPanel.transform, new Vector2(-827f, 0f), new Vector2(330f, 64f), cCardBg);
         deadmanPill.AddComponent<RectMask2D>();
-        CreateBorder(deadmanPill.transform, new Vector2(350f, 64f), cCyanDim, 1f);
-        GameObject dmDot = CreateBox("Deadman_Dot", deadmanPill.transform, new Vector2(-152f, 0f), new Vector2(18f, 18f), cGreen);
+        CreateBorder(deadmanPill.transform, new Vector2(330f, 64f), cCyanDim, 1f);
+        GameObject dmDot = CreateBox("Deadman_Dot", deadmanPill.transform, new Vector2(-144f, 0f), new Vector2(18f, 18f), cGreen);
         ctrl.deadmanIndicatorDot = dmDot.GetComponent<Image>();
         ctrl.deadmanStatusText = CreateTMP("Deadman_Txt", deadmanPill.transform,
             "ALWAYS-READY DRIVE (L-STICK + HEAD-TURN)",
-            new Vector2(12f, 0f), new Vector2(300f, 52f), 13, Color.white, TextAlignmentOptions.Left, true);
+            new Vector2(12f, 0f), new Vector2(280f, 52f), 13, Color.white, TextAlignmentOptions.Left, true);
 
         string[] btnCodes = { "BTN_SURVEY", "BTN_RTH", "BTN_RADAR_SWEEP", "BTN_SCAN", "BTN_BEACON", "BTN_CENTER", "BTN_EXT_CAM", "BTN_VIEW", "BTN_CONFIG", "BTN_ESTOP" };
         string[] btnTitles = { "AUTO-SURVEY", "RETURN HOME", "RADAR SWEEP", "SCAN [A]", "BEACON [X]", "CENTER [R3]", "[CAM] EXT/INT [Y]", "360/220 [RB]", "[CFG] CONFIG", "[!] E-STOP [B]" };
-        float startX = -495f;
-        float spacingX = 152f;
+        float startX = -576f;
+        float spacingX = 164f;
 
         for (int i = 0; i < btnCodes.Length; i++)
         {
@@ -642,7 +648,7 @@ public class HUDBuilderEditor : EditorWindow
                 : (isCfg ? new Color(0.0f, 0.42f, 0.62f, 0.95f) : new Color(0.06f, 0.18f, 0.30f, 0.92f)));
 
             CreateButton(btnCodes[i], bottomPanel.transform, btnTitles[i],
-                new Vector2(startX + i * spacingX, 0f), new Vector2(142f, 62f), btnColor, 13);
+                new Vector2(startX + i * spacingX, 0f), new Vector2(152f, 62f), btnColor, 13);
         }
 
         // =========================================================================

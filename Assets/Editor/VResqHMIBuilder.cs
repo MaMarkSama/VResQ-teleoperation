@@ -53,22 +53,22 @@ public static class VResqHMIBuilder
             var oldDeadman = bottom.Find("Deadman_Pill");
             if (oldDeadman != null) oldDeadman.gameObject.SetActive(false);
 
-            // Clickable ARM / DISARM Safety Latch (left half of old Deadman_Pill)
+            // Clickable ARM / DISARM Safety Latch (left slot: [-992, -832], zero overlap with BTN_SURVEY [-652])
             // Named HMI_* so RescueRobotVRHUD.WireAllInteractiveButtons() (BTN_/CFG_) never strips listeners.
-            var armBtn = MakeButton(bottom, "HMI_ARM_QUICK", "DRIVE DISARMED\n[CLICK / L3 ARM]",
-                new Vector2(-768f, 0f), new Vector2(162f, 64f), new Color(0.18f, 0.24f, 0.30f, 0.95f), 12);
+            var armBtn = MakeButton(bottom, "HMI_ARM_QUICK", "DRIVE READY\n[CLICK / L3]",
+                new Vector2(-912f, 0f), new Vector2(160f, 62f), new Color(0.18f, 0.24f, 0.30f, 0.95f), 12);
             special.quickArmButton = armBtn;
             special.quickArmBackground = armBtn.GetComponent<Image>();
             special.quickArmLabel = armBtn.GetComponentInChildren<TextMeshProUGUI>();
 
-            // Clickable SPECIAL OPS Drawer Trigger (right half of old Deadman_Pill)
+            // Clickable SPECIAL OPS Drawer Trigger (second slot: [-822, -662], 10px clean gap before BTN_SURVEY [-652])
             var opsBtn = MakeButton(bottom, "HMI_SPECIAL_OPS", "SPECIAL OPS\n& HANDS [O]",
-                new Vector2(-598f, 0f), new Vector2(162f, 64f), new Color(0.05f, 0.36f, 0.46f, 0.96f), 13);
+                new Vector2(-742f, 0f), new Vector2(160f, 62f), new Color(0.05f, 0.36f, 0.46f, 0.96f), 13);
             special.quickOpsButton = opsBtn;
         }
 
-        // 2. Always-Visible Thin HMI Hand & Interlock Ribbon (between TopBar +534 and Nav +569, non-blocking)
-        var ribbon = Rect("HMI_Hand_Ribbon", root.transform, new Vector2(0f, 551f), new Vector2(1740f, 30f));
+        // 2. Always-Visible Thin HMI Hand & Interlock Ribbon (Y = +536, h = 30 -> [+521, +551], clean gap between TopBar +507 and UnifiedTabBar +563)
+        var ribbon = Rect("HMI_Hand_Ribbon", root.transform, new Vector2(0f, 536f), new Vector2(1980f, 30f));
         var ribbonImg = ribbon.gameObject.AddComponent<Image>();
         VResqCyberStyle.ApplyPill(ribbonImg, VResqCyberStyle.BgCarbon);
         ribbonImg.raycastTarget = false;

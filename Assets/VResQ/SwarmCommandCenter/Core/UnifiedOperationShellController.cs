@@ -172,9 +172,10 @@ namespace VResQ.SwarmCommandCenter
             if (workspace == null || legacyVrHud == null) return;
             if (workspace.parent != legacyVrHud.transform)
                 workspace.SetParent(legacyVrHud.transform, false);
-            workspace.localPosition = new Vector3(0, 230, -10);
+            // Dock cleanly above HMI_Hand_Ribbon (+521..+551): UnifiedTabBar sits at +563..+605, UnifiedTopBar at +610..+686 (ZERO overlap)
+            workspace.localPosition = new Vector3(0f, 260f, -10f);
             workspace.localRotation = Quaternion.identity;
-            layoutManager.SetWorkspaceBaseScale(Vector3.one * 1.15f);
+            layoutManager.SetWorkspaceBaseScale(Vector3.one);
             var opsPanel = legacyVrHud.GetComponent<VResqOperationsPanel>();
             if (opsPanel?.commandRig != null)
             {

@@ -177,10 +177,10 @@ public class RescueRobotVRHUD : MonoBehaviour
     }
     private void FitCompactLabels()
     {
-        // Older scenes placed the navigation at y=600 on a canvas ending at y=540.
+        // Ensure world-space root canvas tall enough for docked UnifiedTopBar (+686) down to Operations_Feedback (-672)
         if (transform is RectTransform root && GetComponent<Canvas>()?.renderMode == RenderMode.WorldSpace &&
-            root.Find("Operations_Navigation") != null && root.rect.height < 1280)
-            root.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 1280f);
+            root.Find("Operations_Navigation") != null && root.rect.height < 1460)
+            root.SetSizeWithCurrentAnchors(RectTransform.Axis.Vertical, 1460f);
         if (thaiFallback == null)
         {
             foreach (var family in new[] { "Leelawadee UI", "Tahoma", "Noto Sans Thai" })
@@ -217,7 +217,7 @@ public class RescueRobotVRHUD : MonoBehaviour
             latencyText.fontSize = 13f;
             latencyText.textWrappingMode = TextWrappingModes.NoWrap;
             latencyText.overflowMode = TextOverflowModes.Ellipsis;
-            latencyText.text = "RTT --  |  CAM WAITING\nSOURCE --";
+            latencyText.text = "RTT --  |  CAM WAITING  |  SRC --";
         }
         if (robotIdText != null)
         {
@@ -734,7 +734,7 @@ public class RescueRobotVRHUD : MonoBehaviour
             string rttText = rtt >= 0f ? $"{rtt:F0}ms" : "--";
             string transportTag = VResqClient.Instance.IsUdpHybridActive ? "HYBRID UDP" : "WS";
             string cameraSource = _cameraReceiver != null ? _cameraReceiver.ActiveCameraSourceIp : "--";
-            latencyText.text = $"<color={linkColor}>{transportTag} {rttText}</color>  |  CAM: <color={camColor}>{camStr}</color>\nSOURCE {cameraSource}";
+            latencyText.text = $"<color={linkColor}>{transportTag} {rttText}</color>  |  CAM: <color={camColor}>{camStr}</color>  •  {cameraSource}";
             latencyText.color = new Color(0f, 1f, 0.5f, 1f);
         }
 

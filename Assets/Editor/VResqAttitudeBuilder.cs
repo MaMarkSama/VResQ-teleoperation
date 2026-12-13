@@ -12,7 +12,7 @@ public static class VResqAttitudeBuilder
         Object.DestroyImmediate(hud.imuHorizonBall.gameObject);
         var oldLabel = mask.Find("IMU_Status");
         if (oldLabel != null) Object.DestroyImmediate(oldLabel.gameObject);
-        mask.sizeDelta = new Vector2(148, 148);
+        mask.sizeDelta = new Vector2(122, 122);
         var instrument = mask.GetComponent<VResqAttitudeDisplay>() ?? mask.gameObject.AddComponent<VResqAttitudeDisplay>();
         var ball = Rect("IMU_Horizon", mask, Vector2.zero, new Vector2(480, 480));
         instrument.horizon = ball;
@@ -34,8 +34,8 @@ public static class VResqAttitudeBuilder
         Image(mask, "Aircraft_Left", new Vector2(-30, 0), new Vector2(32, 3), new Color(1f, .8f, .25f));
         Image(mask, "Aircraft_Right", new Vector2(30, 0), new Vector2(32, 3), new Color(1f, .8f, .25f));
         Image(mask, "Aircraft_Center", Vector2.zero, new Vector2(4, 4), new Color(1f, .8f, .25f));
-        var label = Rect("IMU_Status", mask, new Vector2(0, -60), new Vector2(142, 24)).gameObject.AddComponent<TextMeshProUGUI>();
-        label.fontSize = 12;
+        var label = Rect("IMU_Status", mask, new Vector2(0, -46), new Vector2(116, 22)).gameObject.AddComponent<TextMeshProUGUI>();
+        label.fontSize = 11;
         label.alignment = TextAlignmentOptions.Center;
         label.text = "IMU UNAVAILABLE";
         label.raycastTarget = false;

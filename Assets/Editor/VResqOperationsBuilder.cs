@@ -24,9 +24,9 @@ public static class VResqOperationsBuilder
                 live.Add(child.gameObject);
         view.liveSections = live.ToArray();
         var feedback = hud.GetComponent<VResqUIFeedback>() ?? hud.gameObject.AddComponent<VResqUIFeedback>();
-        feedback.output = Text(hud.transform, "", new Vector2(0, -656), new Vector2(1740, 36), 20);
+        feedback.output = Text(hud.transform, "", new Vector2(0, -656), new Vector2(1940, 32), 18);
         feedback.output.name = "Operations_Feedback";
-        var navigation = Rect("Operations_Navigation", hud.transform, new Vector2(0, 600), new Vector2(1740, 62));
+        var navigation = Rect("Operations_Navigation", hud.transform, new Vector2(0, 606), new Vector2(1740, 62));
         VResqCyberStyle.ApplyPanel(navigation.gameObject.AddComponent<Image>(), VResqCyberStyle.BgCarbonSolid);
         string[] names = { "Live", "Telemetry", "Protocol", "Swarm", "System", "Controls", "Command" };
         view.tabs = new Button[names.Length];
@@ -64,7 +64,9 @@ public static class VResqOperationsBuilder
         var shell = Object.FindFirstObjectByType<VResQ.SwarmCommandCenter.UnifiedOperationShellController>();
         if (shell != null)
         {
-            UnifiedOperationV3Editor.EnsureMapButton(shell.layoutManager?.unifiedCanvasRoot?.Find("UnifiedTopBar"));
+            navigation.gameObject.SetActive(false);
+            if (shell.layoutManager != null && shell.layoutManager.unifiedCanvasRoot != null)
+                UnifiedOperationV3Editor.EnsureMapButton(shell.layoutManager.unifiedCanvasRoot.Find("UnifiedTopBar"));
             var ui = command.GetComponent<VResQ.SwarmCommandCenter.SwarmCommandCenterUI>();
             ui.modeManager = shell.modeManager;
             ui.fleetStore = shell.fleetStore;
@@ -159,7 +161,7 @@ public static class VResqOperationsBuilder
         view.restartXrButton = Button(panel, "Restart XR", -65, -460, 250);
         view.rawButton = Button(panel, "Raw JSON", -65, -460, 250);
         view.controlsPanel = VResqControlsBuilder.Configure(panel);
-        view.controlsPanel.GetComponent<RectTransform>().anchoredPosition = new Vector2(0, -30);
+        view.controlsPanel.GetComponent<RectTransform>().anchoredPosition = new Vector2(0, -55);
         var tools = Rect("Swarm_Tools", panel, new Vector2(0, 225), new Vector2(1610, 52));
         view.swarmTools = tools.gameObject;
         view.nodeSelector = VResqControlsBuilder.Dropdown(tools, "Node selector", new Vector2(-240, 0), 1010);
